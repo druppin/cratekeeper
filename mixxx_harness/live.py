@@ -3,7 +3,8 @@ docs/restructure.md, step 8; spike 11 in mixxx-suggest-next's findings showed it
 
 Only for a mod that asks (Owns(live=True)) AND that you allow by name in the harness config
 (live_mods = ["suggest-next"]). Such a mod may only set which tracks are in crates it names
-in Owns.crates; no other table or row. Each update is one short transaction that never waits:
+in Owns.crates, and, if it owns track colours (Owns.track_colors), set library.color; no
+other table, row or column. Each update is one short transaction that never waits:
 if Mixxx holds a lock, the update is skipped (set_crate returns False) and the mod simply
 tries again at its next update. Mixxx comes first.
 
@@ -30,7 +31,8 @@ def allowed(mod, live_mods) -> bool:
 
 
 class LiveWriter:
-    """What a live mod gets: read(), and set_crate() on its own named crates only."""
+    """What a live mod gets: read(), set_crate() on its own named crates only, and
+    set_colors() if it owns track colours."""
 
     def __init__(self, db_path: str | Path, mod):
         self._db_path, self._mod = Path(db_path), mod
@@ -46,6 +48,39 @@ class LiveWriter:
         if written; False if skipped because the database was busy."""
         if crate not in self._mod.owns.crates:
             raise NotAllowed(f"{self._mod.name}: crate {crate!r} isn't one it names")
+
+        def body(con):
+            row = con.execute("SELECT id FROM crates WHERE name = ?", (crate,)).fetchone()
+            if row is None:
+                raise NotAllowed(f"crate {crate!r} doesn't exist; the host creates it before Mixxx starts")
+            ids = list(dict.fromkeys(int(t) for t in track_ids))
+            known = {r[0] for r in con.execute(
+                f"SELECT id FROM library WHERE mixxx_deleted = 0 AND id IN ({','.join('?' * len(ids))})", ids)} \
+                if ids else set()
+            con.execute("DELETE FROM crate_tracks WHERE crate_id = ?", (row[0],))
+            con.executemany("INSERT INTO crate_tracks (crate_id, track_id) VALUES (?, ?)",
+                            [(row[0], t) for t in ids if t in known])
+            return f"set crate {crate!r} to {len(known)} track(s)"
+
+        return self._write(f"an update of {crate!r}", body)
+
+    def set_colors(self, colors: dict) -> bool:
+        """Set each track's colour: {track id: 0xRRGGBB, or None for no colour}. Only
+        library.color, nothing else. True if written; False if skipped (database busy)."""
+        if not self._mod.owns.track_colors:
+            raise NotAllowed(f"{self._mod.name}: doesn't own track colours")
+        rows = [(None if c is None else int(c), int(t)) for t, c in colors.items()]
+        if any(c is not None and not 0 <= c <= 0xFFFFFF for c, _ in rows):
+            raise ValueError("a colour must be 0xRRGGBB or None")
+
+        def body(con):
+            con.executemany("UPDATE library SET color = ? WHERE id = ?", rows)
+            return f"set {len(rows)} track colour(s)"
+
+        return self._write("a colour update", body)
+
+    def _write(self, what: str, body) -> bool:
+        """body(con) in one transaction that never waits on Mixxx."""
         # timeout=0: never wait on Mixxx. Not db.connect(): that refuses while Mixxx runs,
         # which is the point of this module; the schema check is repeated below instead.
         con = sqlite3.connect(f"file:{self._db_path}?mode=rw", uri=True, isolation_level=None,
@@ -53,27 +88,18 @@ class LiveWriter:
         try:
             if db.schema_version(con) not in db.VERIFIED_SCHEMAS:
                 raise db.UnverifiedSchema("unverified Mixxx schema; no live writes")
-            row = con.execute("SELECT id FROM crates WHERE name = ?", (crate,)).fetchone()
-            if row is None:
-                raise NotAllowed(f"crate {crate!r} doesn't exist; the host creates it before Mixxx starts")
-            ids = list(dict.fromkeys(int(t) for t in track_ids))
             con.execute("BEGIN IMMEDIATE")
             try:
-                known = {r[0] for r in con.execute(
-                    f"SELECT id FROM library WHERE mixxx_deleted = 0 AND id IN ({','.join('?' * len(ids))})", ids)} \
-                    if ids else set()
-                con.execute("DELETE FROM crate_tracks WHERE crate_id = ?", (row[0],))
-                con.executemany("INSERT INTO crate_tracks (crate_id, track_id) VALUES (?, ?)",
-                                [(row[0], t) for t in ids if t in known])
+                done = body(con)
                 con.execute("COMMIT")
             except BaseException:
                 con.execute("ROLLBACK")
                 raise
-            log.info("live: %s set crate %r to %d track(s)", self._mod.name, crate, len(known))
+            log.info("live: %s %s", self._mod.name, done)
             return True
         except sqlite3.OperationalError as e:
             if "locked" in str(e) or "busy" in str(e):
-                log.info("live: %s skipped an update of %r (database busy)", self._mod.name, crate)
+                log.info("live: %s skipped %s (database busy)", self._mod.name, what)
                 return False
             raise
         finally:

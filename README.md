@@ -29,7 +29,8 @@ Nothing goes in the core that isn't one of these.
    `mixxx_harness.db` (`connect(write=True)`, `write()`). **One exception, live writes**
    (`mixxx_harness/live.py`, 2026-11-13): a mod that asks (`Owns(live=True)`) and that you
    allow in the config (`live_mods`) may set which tracks are in crates it names, while Mixxx
-   runs. Nothing else. Each update is one short transaction; if Mixxx holds a lock it's skipped,
+   runs, and, if it owns them (`Owns(track_colors=True)`, one mod at most), tracks' colours
+   (`library.color`). Nothing else. Each update is one short transaction; if Mixxx holds a lock it's skipped,
    never waited on. Live updates are logged to `host.log`, not `actions.log` (they'd flood it).
 2. **A backup is taken before writing,** through SQLite's backup API (consistent even with a
    WAL). `db.backup()`; `db.backup_kept()` keeps the newest 20, and the host backs up before every launch.

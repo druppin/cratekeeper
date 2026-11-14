@@ -41,6 +41,7 @@ class Owns:
     fields: frozenset[str] = frozenset()  # library columns it may edit (db.METADATA_FIELDS)
     tracks: bool = False  # may hide or move tracks and edit their cues; one mod at most
     new_cues: bool = False  # may add hot cues to a track that has none, set an intro end or outro start where none is set, and set hot cues' color and label; one mod at most
+    track_colors: bool = False  # may set tracks' colour (library.color), only live (live.py); one mod at most
     live: bool = False  # asks to set its named crates' tracks while Mixxx runs (live.py); you allow it in config
 
 
@@ -65,7 +66,8 @@ def _claims(m) -> list[str]:
     return [f"the name {m.name!r}"] + [f"crate {c!r}" for c in m.owns.crates] + \
            (["every unclaimed crate"] if m.owns.other_crates else []) + \
            [f"field {f!r}" for f in m.owns.fields] + (["tracks and cues"] if m.owns.tracks else []) + \
-           (["new hot cues, intro/outro and cue colors"] if m.owns.new_cues else [])
+           (["new hot cues, intro/outro and cue colors"] if m.owns.new_cues else []) + \
+           (["track colours"] if m.owns.track_colors else [])
 
 
 def vet(mods: list) -> tuple[list, list[str]]:
