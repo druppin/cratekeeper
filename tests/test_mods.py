@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest import mock
 
 from mixxx_harness import db, mods
-from mixxx_harness.mods import Change, Owns, Refused
+from mixxx_harness.mods import Change, Owns
 from mixxx_harness.testing import make_db
 
 
@@ -53,14 +53,31 @@ class Mods(unittest.TestCase):
         self.assertEqual(self.log.read_text().count("\n"), 1)
         self.assertIn("s: track 2: hide from the library", self.log.read_text())
 
-    def test_change_outside_its_claim_refuses_everything(self):
+    def test_a_mod_straying_outside_its_claim_is_skipped(self):
+        for bad in (Change("add_to_crate", 2, crate="B"), Change("update_metadata", 2, fields=(("genre", "x"),)),
+                    Change("remove_track", 2), Change("drop_table", 2)):
+            ok = FakeMod("ok", Owns(crates=frozenset({"A"})), [Change("add_to_crate", 1, crate="A")])
+            # The bad mod's first change is fine; one stray change skips all of its changes.
+            planned, warnings = mods.run(self.db, [ok, FakeMod("bad", Owns(crates=frozenset({"B2"})),
+                                                               [Change("add_to_crate", 2, crate="B2"), bad])],
+                                         self.tmp / "bk", self.log, dry_run=False)
+            self.assertEqual(list(planned), ["ok"])
+            self.assertTrue(warnings[0].startswith("skipped bad:"), warnings)
+            con = db.connect(self.db)
+            self.assertEqual(list(db.crate_members(con, "A")), [1])
+            self.assertEqual(db.crate_members(con, "B2"), {})
+            self.assertEqual(con.execute("SELECT mixxx_deleted FROM library WHERE id = 2").fetchone()[0], 0)
+
+    def test_a_mod_whose_plan_crashes_is_skipped(self):
+        class Crashes(FakeMod):
+            def plan(self, con):
+                raise KeyError("bug")
         ok = FakeMod("ok", Owns(crates=frozenset({"A"})), [Change("add_to_crate", 1, crate="A")])
-        for bad in (Change("add_to_crate", 1, crate="B"), Change("update_metadata", 1, fields=(("genre", "x"),)),
-                    Change("remove_track", 1), Change("drop_table", 1)):
-            before = self.digest()
-            with self.assertRaises(Refused):
-                self.run_mods([ok, FakeMod("bad", Owns(crates=frozenset({"B2"})), [bad])])
-            self.assertEqual(self.digest(), before)  # not even the well-behaved mod wrote
+        planned, warnings = mods.run(self.db, [Crashes("crash", Owns(), []), ok], self.tmp / "bk", self.log,
+                                     dry_run=False)
+        self.assertEqual(list(planned), ["ok"])
+        self.assertIn("skipped crash: plan() failed: KeyError('bug')", warnings)
+        self.assertEqual(list(db.crate_members(db.connect(self.db), "A")), [1])
 
     def test_conflicting_mods_are_skipped_and_the_rest_run(self):
         for a, b in ((Owns(crates=frozenset({"X"})), Owns(crates=frozenset({"X"}))),

@@ -81,13 +81,13 @@ def vet(mods: list[Mod]) -> tuple[list[Mod], list[str]]:
 def check(mod: Mod, changes: list[Change]) -> None:
     for ch in changes:
         if ch.kind not in KINDS:
-            raise Refused(f"{mod.name}: unknown change {ch.kind!r}")
+            raise Refused(f"unknown change {ch.kind!r}")
         if ch.kind in ("add_to_crate", "remove_from_crate") and ch.crate not in mod.owns.crates:
-            raise Refused(f"{mod.name}: crate {ch.crate!r} isn't one it owns")
+            raise Refused(f"crate {ch.crate!r} isn't one it owns")
         if ch.kind == "update_metadata" and not {k for k, _ in ch.fields} <= mod.owns.fields:
-            raise Refused(f"{mod.name}: fields {sorted(k for k, _ in ch.fields)} aren't all its own")
+            raise Refused(f"fields {sorted(k for k, _ in ch.fields)} aren't all its own")
         if ch.kind == "remove_track" and not mod.owns.tracks:
-            raise Refused(f"{mod.name}: doesn't own track hiding")
+            raise Refused(f"doesn't own track hiding")
 
 
 def describe(ch: Change) -> str:
@@ -98,14 +98,21 @@ def describe(ch: Change) -> str:
 
 def run(db_path: str | Path, mods: list[Mod], backup_dir: str | Path, actions_log: str | Path,
         dry_run: bool = True) -> tuple[dict[str, list[Change]], list[str]]:
-    """Plan every mod that passes vet(), refuse the lot if any change is outside its mod's
+    """Plan every mod that passes vet(), skip any whose plan fails or strays outside its
     claim, then (unless dry_run) back up and apply, one transaction per mod.
     Returns ({mod name: changes}, warnings about skipped mods)."""
     mods, warnings = vet(mods)
+    planned = {}
     with closing(db.connect(db_path)) as con:
-        planned = {m.name: list(m.plan(con)) for m in mods}
-    for m in mods:
-        check(m, planned[m.name])
+        for m in mods:
+            try:
+                changes = list(m.plan(con))
+                check(m, changes)
+            except Exception as e:  # one broken mod mustn't stop the others
+                warnings.append(f"skipped {m.name}: {e}" if isinstance(e, Refused) else f"skipped {m.name}: plan() failed: {e!r}")
+                continue
+            planned[m.name] = changes
+    mods = [m for m in mods if m.name in planned]
     if dry_run or not any(planned.values()):
         return planned, warnings
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")

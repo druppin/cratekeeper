@@ -59,8 +59,8 @@ mod = SuggestNext()
 
 `mods.run(db_path, mods.load()[0], backup_dir, actions_log, dry_run=True)` plans every mod and
 returns the changes (and warnings) without writing; `dry_run=False` applies them. Before anything is written,
-the harness skips any mods that claim the same crate, field or track hiding (with a warning;
-the rest run), and refuses the whole run if any change is outside its mod's claim. Then it takes a backup, applies each mod in one
+the harness skips, with a warning, any mods that claim the same crate, field or track hiding,
+any mod with a change outside its claim, and any mod whose `plan()` fails. The rest run. Then it takes a backup, applies each mod in one
 transaction, and logs removals to `actions.log`. Change kinds: `add_to_crate`,
 `remove_from_crate`, `update_metadata`, `remove_track`.
 
