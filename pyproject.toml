@@ -5,6 +5,12 @@ description = "The one way into Mixxx's mixxxdb.sqlite: writes only while Mixxx 
 requires-python = ">=3.11"
 dependencies = []
 
+[project.optional-dependencies]
+gui = ["PySide6-Essentials>=6.5"]  # the dashboard only
+
+[dependency-groups]
+dev = ["PySide6-Essentials>=6.5"]  # so the dashboard test runs
+
 [build-system]
 requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"

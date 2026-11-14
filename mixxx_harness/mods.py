@@ -115,8 +115,7 @@ def run(db_path: str | Path, mods: list[Mod], backup_dir: str | Path, actions_lo
     mods = [m for m in mods if m.name in planned]
     if dry_run or not any(planned.values()):
         return planned, warnings
-    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    db.backup(db_path, Path(backup_dir) / f"mixxxdb-{stamp}-before-mods.sqlite")
+    db.backup_kept(db_path, backup_dir, "before-mods")
     with closing(db.connect(db_path, write=True)) as con:
         for m in mods:
             with db.write(con):  # all or nothing per mod; a later mod's failure keeps earlier ones

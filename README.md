@@ -3,28 +3,43 @@
 A small core that owns all access to Mixxx's `mixxxdb.sqlite` and decides when writes happen.
 Everything else plugs in as a mod: cratesync first, later the set builder and
 [mixxx-suggest-next](https://github.com/druppin/mixxx-suggest-next). Plan: cratesync's
-`docs/restructure.md`. Status: step 2 (2026-11-13): `mixxx_harness.db` (Mixxx-closed guard, transactions, backups,
-reads, writes, schema check) and `mixxx_harness.testing` (throwaway test databases). Tests:
-`uv run python -m unittest discover tests`.
+`docs/restructure.md`. Status (2026-11-13): steps 2-4 done. `mixxx_harness.db` (the only way into the database),
+`mixxx_harness.mods` (the mod interface), `mixxx_harness.host` (launch, plan, dashboard) and
+`mixxx_harness.testing` (throwaway test databases). Tests: `uv run python -m unittest discover tests`.
+
+## Running it
+
+```
+python -m mixxx_harness launch      # back up, apply mods, start Mixxx, apply again on close
+python -m mixxx_harness plan        # dry run: print what each mod would change
+python -m mixxx_harness dashboard   # one tab per mod page (needs the gui extra: PySide6)
+```
+
+Config is optional: `~/.config/mixxx-harness/config.toml` (or `$MIXXX_HARNESS_CONFIG`), with
+`mixxx_db`, `mixxx_cmd`, `state_dir`, `actions_log`, `backups_kept`; defaults are in
+`mixxx_harness/host.py`. If a mod fails, Mixxx still starts, and the problem goes to the log
+(`<state_dir>/host.log`) and a desktop notification.
 
 ## What the core promises
 
-Nothing goes in the core that isn't one of these. "Today" says where cratesync does it now.
+Nothing goes in the core that isn't one of these.
 
 1. **Writes happen only while Mixxx is closed.** A write is refused if a `mixxx` process
-   exists, checked when connecting and again right before each transaction. Today:
+   exists, checked when connecting and again right before each transaction. Done:
    `mixxx_harness.db` (`connect(write=True)`, `write()`). Live writes are a later, opt-in
    exception (plan step 8), limited to rows a mod owns.
 2. **A backup is taken before writing,** through SQLite's backup API (consistent even with a
-   WAL). In `mixxx_harness.db.backup()`; cratesync's launcher calls it and keeps the last 20 (moves here at step 4).
+   WAL). `db.backup()`; `db.backup_kept()` keeps the newest 20, and the host backs up before every launch.
 3. **The schema version is checked; an unverified one means no writes.** Mixxx stores it in
    its own `settings` table: `SELECT value FROM settings WHERE name = 'mixxx.schema.version'`.
    Only 39 (Mixxx 2.5.6) is verified. Done: `db.connect(write=True)` refuses any other
    version, or none.
 4. **Every change has a dry-run** that shows what would change and writes nothing.
    Done for mods: `mods.run(..., dry_run=True)` and `mods.describe()`.
-5. **Destructive actions are logged to `actions.log`.** Today: `common/actions.py`.
-6. **Queued changes are applied when Mixxx closes.** Today: cratesync's `laptop/launcher/run.py`; moves here at step 4, when the launcher becomes the host.
+5. **Destructive actions are logged to `actions.log`.** Done for mods: removals are logged by
+   `mods.run()`; cratesync's own code still uses its `common/actions.py`.
+6. **Queued changes are applied when Mixxx closes.** Done: `host.launch()` applies every
+   mod's plan before Mixxx starts and again after it closes.
 7. **Each mod declares what it owns** (crates, fields, track hiding), and the core refuses
    its writes outside that: "one writer per thing", enforced. Done: `mods.Owns`,
    `mods.vet()` (a conflict skips the mods
@@ -64,8 +79,10 @@ any mod with a change outside its claim, and any mod whose `plan()` fails. The r
 transaction, and logs removals to `actions.log`. Change kinds: `add_to_crate`,
 `remove_from_crate`, `update_metadata`, `remove_track`.
 
+A mod can also offer a dashboard page: an optional `page()` method returning a PySide6 widget.
+
 Not covered yet: a mod that reads and writes in a sequence (cratesync's cue check copies cues
-and moves a track to a new file), and a mod's dashboard page. Steps 4-5 decide those.
+and moves a track to a new file). Step 5 decides that.
 
 ## Verified facts
 

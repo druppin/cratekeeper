@@ -5,6 +5,7 @@ of Mixxx.
 Paths are absolute, as Mixxx stores them in track_locations.location.
 Every write runs in one transaction and refuses while a Mixxx process exists.
 """
+import datetime
 import os
 import sqlite3
 from pathlib import Path
@@ -81,6 +82,15 @@ def backup(src: str | Path, dest: str | Path) -> Path:
         s.close()
         d.close()
     return dest
+
+
+def backup_kept(src: str | Path, folder: str | Path, label: str, keep: int = 20) -> Path:
+    """backup() into folder as mixxxdb-<time>-<label>.sqlite, keeping the newest `keep`."""
+    folder = Path(folder)
+    path = backup(src, folder / f"mixxxdb-{datetime.datetime.now():%Y%m%d-%H%M%S}-{label}.sqlite")
+    for old in sorted(folder.glob("mixxxdb-*.sqlite"))[:-keep]:
+        old.unlink()  # our own DB copies, never music
+    return path
 
 
 # --- reads -------------------------------------------------------------------
