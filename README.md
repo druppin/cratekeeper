@@ -21,14 +21,50 @@ Nothing goes in the core that isn't one of these. "Today" says where cratesync d
    its own `settings` table: `SELECT value FROM settings WHERE name = 'mixxx.schema.version'`.
    Only 39 (Mixxx 2.5.6) is verified. Done: `db.connect(write=True)` refuses any other
    version, or none.
-4. **Every change has a dry-run** that prints what would change and writes nothing.
+4. **Every change has a dry-run** that shows what would change and writes nothing.
+   Done for mods: `mods.run(..., dry_run=True)` and `mods.describe()`.
 5. **Destructive actions are logged to `actions.log`.** Today: `common/actions.py`.
 6. **Queued changes are applied when Mixxx closes.** Today: cratesync's `laptop/launcher/run.py`; moves here at step 4, when the launcher becomes the host.
-7. **Each mod declares what it owns** (crates, fields), and the core refuses its writes
-   outside that: "one writer per thing", enforced. New.
+7. **Each mod declares what it owns** (crates, fields, track hiding), and the core refuses
+   its writes outside that: "one writer per thing", enforced. Done: `mods.Owns`,
+   `mods.check_owners()`, `mods.check()`.
 
 Also kept from cratesync's rules: every write is one transaction (all or nothing), and tests
 use a fixture copy, never the real `mixxxdb.sqlite`.
+
+## Writing a mod
+
+A mod is a pip package that publishes one object through an entry point:
+
+```toml
+[project.entry-points."mixxx_harness.mods"]
+suggest-next = "mixxx_suggest_next:mod"
+```
+
+The object has `name`, `version`, `owns` and `plan(con)` (`mixxx_harness/mods.py`):
+
+```python
+from mixxx_harness.mods import Change, Owns
+
+class SuggestNext:
+    name, version = "suggest-next", "0.1.0"
+    owns = Owns(crates=frozenset({"Suggested next"}))  # also: fields=..., tracks=True
+
+    def plan(self, con):  # con is read-only; return what should change
+        return [Change("add_to_crate", 42, crate="Suggested next")]
+
+mod = SuggestNext()
+```
+
+`mods.run(db_path, mods.load(), backup_dir, actions_log, dry_run=True)` plans every mod and
+returns the changes without writing; `dry_run=False` applies them. Before anything is written,
+the harness refuses the whole run if two mods claim the same crate, field or track hiding, or
+if any change is outside its mod's claim. Then it takes a backup, applies each mod in one
+transaction, and logs removals to `actions.log`. Change kinds: `add_to_crate`,
+`remove_from_crate`, `update_metadata`, `remove_track`.
+
+Not covered yet: a mod that reads and writes in a sequence (cratesync's cue check copies cues
+and moves a track to a new file), and a mod's dashboard page. Steps 4-5 decide those.
 
 ## Verified facts
 
