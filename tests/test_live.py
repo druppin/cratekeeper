@@ -67,6 +67,13 @@ class Live(unittest.TestCase):
         self.assertEqual(self.members(), [1])
         self.assertEqual(dump(self.db, skip_crate=self.crate), before)  # every other row identical
 
+    def test_read_is_read_only(self):
+        con = self.w.read()
+        self.assertEqual(con.execute("SELECT count(*) FROM library").fetchone()[0], 4)
+        with self.assertRaises(sqlite3.OperationalError):
+            con.execute("DELETE FROM library")
+        con.close()
+
     def test_refuses_crates_it_doesnt_name(self):
         for owns, crate in ((SUGGEST, "Gig"), (Owns(other_crates=True, live=True), "Gig")):
             with self.assertRaises(live.NotAllowed):

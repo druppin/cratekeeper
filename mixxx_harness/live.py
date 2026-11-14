@@ -30,10 +30,16 @@ def allowed(mod, live_mods) -> bool:
 
 
 class LiveWriter:
-    """What a live mod gets: set_crate(), on its own named crates only."""
+    """What a live mod gets: read(), and set_crate() on its own named crates only."""
 
     def __init__(self, db_path: str | Path, mod):
         self._db_path, self._mod = Path(db_path), mod
+
+    def read(self) -> sqlite3.Connection:
+        """A read-only connection; the mod closes it. timeout=0: a lock skips, never waits."""
+        con = db.connect(self._db_path)
+        con.execute("PRAGMA busy_timeout = 0")
+        return con
 
     def set_crate(self, crate: str, track_ids) -> bool:
         """Make `crate` hold exactly `track_ids` (unknown or deleted ids are dropped). True
