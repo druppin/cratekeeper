@@ -82,6 +82,15 @@ class Host(unittest.TestCase):
         self.assertFalse(self.marker.exists())
         self.assertFalse(self.cfg.backup_dir.exists())
 
+    def test_refuses_while_another_launch_is_in_progress(self):
+        # The 09:56 incident: launch #2 passed mixxx_running() while #1 was still applying mods.
+        with host.launch_lock(self.cfg.state_dir / "launch.lock") as got:
+            self.assertTrue(got)
+            self.assertEqual(host.launch(self.cfg), 1)
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(host.launch(self.cfg), 0)  # released once the first launcher is done
+        self.assertTrue(self.marker.exists())
+
     def test_plan_prints_and_writes_nothing(self):
         before = self.cfg.mixxx_db.read_bytes()
         m = FakeMod("s", Owns(crates=frozenset({"Next"})), [Change("add_to_crate", 1, crate="Next")])

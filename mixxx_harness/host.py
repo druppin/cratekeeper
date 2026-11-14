@@ -13,6 +13,7 @@ Config: ~/.config/mixxx-harness/config.toml (or $MIXXX_HARNESS_CONFIG); every ke
     backups_kept = 20
     live_mods = []                       # mods allowed to write their own crates while Mixxx runs
 """
+import contextlib
 import logging
 import os
 import shlex
@@ -103,7 +104,36 @@ def start_live(cfg: Config):
         return threading.Event(), []
 
 
+@contextlib.contextmanager
+def launch_lock(path: Path):
+    """Yields False if another launcher holds it. The OS drops it when the holder exits, so it's never stale."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a+b") as f:
+        try:
+            if os.name == "nt":
+                import msvcrt  # Not yet checked on a Windows install.
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            yield False
+            return
+        yield True
+
+
 def launch(cfg: Config) -> int:
+    # Held until Mixxx closes: mixxx_running() alone misses a launcher still in its "before" step.
+    with launch_lock(cfg.state_dir / "launch.lock") as got:
+        if not got:
+            log.error("another launch is already in progress")
+            notify("Mixxx is already starting; give it a moment.")
+            return 1
+        return _launch(cfg)
+
+
+def _launch(cfg: Config) -> int:
     if db.mixxx_running():
         log.error("Mixxx is already running; close it and launch again")
         notify("Mixxx is already open, so mod changes weren't applied. Close it and open it again.")
