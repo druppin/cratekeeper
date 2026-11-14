@@ -90,6 +90,7 @@ class Sessions(unittest.TestCase):
             (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.update_metadata(1, {"genre": "x"})),
             (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.remove_track(1)),
             (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.move_track(1, "/x.mp3")),
+            (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.swap_locations(1, 2)),
             (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.copy_hot_cues(1, 2)),
             (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.set_cue_position(1, 0.0)),
             (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.set_bpm_lock(1)),

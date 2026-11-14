@@ -201,6 +201,9 @@ class Session:
     def move_track(self, tid: int, new_path: str) -> None:
         self._do(f"track {tid}: move to {new_path}", self._mod.owns.tracks, db.move_track, tid, new_path)
 
+    def swap_locations(self, a: int, b: int) -> None:
+        self._do(f"tracks {a} and {b}: swap files", self._mod.owns.tracks, db.swap_locations, a, b)
+
     def copy_hot_cues(self, src: int, dst: int, shift: float = 0.0) -> list[tuple[int, int]]:
         return self._do(f"track {dst}: copy hot cues from track {src}, shifted {shift}", self._mod.owns.tracks,
                         db.copy_hot_cues, src, dst, shift)

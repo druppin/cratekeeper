@@ -40,6 +40,19 @@ class MixxxDb(Base):
         self.assertEqual(db.crate_members(con, "Gig"), {})
         self.assertIsNone(db.track_id(con, a))
 
+    def test_swap_locations_merges_a_fresh_row_back(self):
+        old, new = str(self.tmp / "m/A/old.mp3"), str(self.tmp / "m/A/new.mp3")
+        make_db(self.db, [(old, 4), (new, 0)], str(self.tmp / "m"))
+        con = db.connect(self.db, write=True)
+        with db.write(con):
+            db.update_metadata(con, 1, {"comment": "triple dropper"})
+            db.swap_locations(con, 1, 2)
+            db.remove_track(con, 2)
+        self.assertEqual((db.track_id(con, new), db.track_path(con, 1), db.track_path(con, 2)), (1, new, old))
+        self.assertEqual(len(db.hot_cues(con, 1)), 4)
+        self.assertIsNone(db.track_id(con, old))
+        self.assertEqual(db.track_id(con, old, hidden=True), 2)  # a hidden row still holds its path
+
     def test_failed_transaction_rolls_back(self):
         make_db(self.db, [(str(self.tmp / "a.mp3"), 0)], str(self.tmp))
         con = db.connect(self.db, write=True)

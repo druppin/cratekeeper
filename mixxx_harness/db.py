@@ -104,10 +104,13 @@ def backup_kept(src: str | Path, folder: str | Path, label: str, keep: int = 20)
 
 # --- reads -------------------------------------------------------------------
 
-def track_id(con, path: str | Path) -> int | None:
+def track_id(con, path: str | Path, hidden: bool = False) -> int | None:
+    """The library row at `path`; with hidden=True also a hidden (mixxx_deleted) one,
+    which still holds the path: track_locations.location is UNIQUE."""
     row = con.execute(
         """SELECT l.id FROM library l JOIN track_locations t ON t.id = l.location
-           WHERE t.location = ? AND l.mixxx_deleted = 0""", (str(path),)).fetchone()
+           WHERE t.location = ? AND (? OR l.mixxx_deleted = 0)
+           ORDER BY l.mixxx_deleted""", (str(path), hidden)).fetchone()
     return row[0] if row else None
 
 
@@ -250,6 +253,16 @@ def move_track(con, tid: int, new_path: str) -> None:
                 "WHERE id = (SELECT location FROM library WHERE id = ?)",
                 (new_path, os.path.basename(new_path), os.path.dirname(new_path), tid))
     con.execute("DELETE FROM LibraryHashes WHERE directory_path = ?", (os.path.dirname(new_path),))
+
+
+def swap_locations(con, a: int, b: int) -> None:
+    """Swap two library rows' files. Each row keeps its id, cues, crates, history and
+    metadata. Merges a redownload's fresh row (from a rescan) back into the original: the
+    original gets the new file, the fresh row the old path, then hide it with remove_track.
+    track_locations rows aren't touched, so their UNIQUE paths can't collide."""
+    la, lb = (con.execute("SELECT location FROM library WHERE id = ?", (t,)).fetchone()[0] for t in (a, b))
+    con.execute("UPDATE library SET location = ? WHERE id = ?", (lb, a))
+    con.execute("UPDATE library SET location = ? WHERE id = ?", (la, b))
 
 
 def remove_track(con, tid: int) -> None:
