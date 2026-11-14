@@ -67,7 +67,7 @@ from mixxx_harness.mods import Change, Owns
 
 class SuggestNext:
     name, version = "suggest-next", "0.1.0"
-    owns = Owns(crates=frozenset({"Suggested next"}))  # also: fields=..., tracks=True
+    owns = Owns(crates=frozenset({"Suggested next"}))  # also: fields=..., tracks=True, new_cues=True
 
     def plan(self, con):  # con is read-only; return what should change
         return [Change("add_to_crate", 42, crate="Suggested next")]
@@ -81,6 +81,13 @@ the harness skips, with a warning, any mods that claim the same crate, field or 
 any mod with a change outside its claim, and any mod whose `plan()` fails. The rest run. Then it takes a backup, applies each mod in one
 transaction, and logs removals to `actions.log`. Change kinds: `add_to_crate`,
 `remove_from_crate`, `update_metadata`, `remove_track`.
+
+`Owns(new_cues=True)` (one mod at most, 2026-11-14: mixxx-cue-guess) lets a session mod add hot
+cues to a track that has none (`ctx.add_hot_cues`, refused if the track has any) and set any
+hot cue's color and label (`ctx.set_cue_look`), never a position. Positions, moving and
+copying cues stay with `tracks=True`. Hot cues it writes are type 1 and length 0, like every
+hot cue in the library (cratesync findings, spike 1); cratesync's cue check has inserted
+cue rows this way since Phase 6.
 
 A mod can also offer a dashboard page: an optional `page()` method returning a PySide6 widget.
 

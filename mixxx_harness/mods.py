@@ -40,6 +40,7 @@ class Owns:
     other_crates: bool = False  # every crate no other mod names; one mod at most
     fields: frozenset[str] = frozenset()  # library columns it may edit (db.METADATA_FIELDS)
     tracks: bool = False  # may hide or move tracks and edit their cues; one mod at most
+    new_cues: bool = False  # may add hot cues to a track that has none, and set hot cues' color and label; one mod at most
     live: bool = False  # asks to set its named crates' tracks while Mixxx runs (live.py); you allow it in config
 
 
@@ -63,7 +64,8 @@ def load() -> tuple[list, list[str]]:
 def _claims(m) -> list[str]:
     return [f"the name {m.name!r}"] + [f"crate {c!r}" for c in m.owns.crates] + \
            (["every unclaimed crate"] if m.owns.other_crates else []) + \
-           [f"field {f!r}" for f in m.owns.fields] + (["tracks and cues"] if m.owns.tracks else [])
+           [f"field {f!r}" for f in m.owns.fields] + (["tracks and cues"] if m.owns.tracks else []) + \
+           (["new hot cues and cue colors"] if m.owns.new_cues else [])
 
 
 def vet(mods: list) -> tuple[list, list[str]]:
@@ -210,6 +212,14 @@ class Session:
 
     def set_cue_position(self, cue_id: int, position: float) -> None:
         self._do(f"cue {cue_id}: move to {position}", self._mod.owns.tracks, db.set_cue_position, cue_id, position)
+
+    def add_hot_cues(self, tid: int, cues: list[tuple[float, int, str]]) -> list[int]:
+        return self._do(f"track {tid}: add {len(cues)} hot cues at {[round(c[0]) for c in cues]}", self._mod.owns.new_cues,
+                        db.add_hot_cues, tid, cues)
+
+    def set_cue_look(self, cue_id: int, color: int, label: str) -> None:
+        self._do(f"cue {cue_id}: color {color:#08x}, label {label!r}", self._mod.owns.new_cues,
+                 db.set_cue_look, cue_id, color, label)
 
     def set_bpm_lock(self, tid: int, locked: bool = True) -> None:
         self._do(f"track {tid}: BPM {'locked' if locked else 'unlocked'}", self._mod.owns.tracks,

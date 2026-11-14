@@ -228,6 +228,22 @@ def set_cue_position(con, cue_id: int, position: float) -> None:
     con.execute("UPDATE cues SET position = ? WHERE id = ?", (position, cue_id))
 
 
+def add_hot_cues(con, tid: int, cues: list[tuple[float, int, str]]) -> list[int]:
+    """Set hot cues 0, 1, ... on a track that has none: (position, color, label) each, positions
+    in samples across all channels. Type 1 and length 0, like every hot cue Mixxx wrote in the
+    library (cratesync findings, spike 1). Returns the new cue ids."""
+    if con.execute("SELECT count(*) FROM cues WHERE track_id = ? AND hotcue >= 0", (tid,)).fetchone()[0]:
+        raise ValueError(f"track {tid} already has hot cues")
+    return [con.execute("INSERT INTO cues (track_id, type, position, length, hotcue, label, color) "
+                        "VALUES (?, 1, ?, 0, ?, ?, ?)", (tid, pos, h, label, color)).lastrowid
+            for h, (pos, color, label) in enumerate(cues)]
+
+
+def set_cue_look(con, cue_id: int, color: int, label: str) -> None:
+    """A cue's color (0xRRGGBB) and label; never its position."""
+    con.execute("UPDATE cues SET color = ?, label = ? WHERE id = ?", (color, label, cue_id))
+
+
 def set_bpm_lock(con, tid: int, locked: bool = True) -> None:
     """Mixxx's BPM lock: 1 is what its lock button writes (cratesync findings, 2026-11-14).
     Beat analysis skips a locked track, so a re-analysis redraws the waveform and ReplayGain

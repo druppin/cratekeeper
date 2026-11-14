@@ -67,6 +67,38 @@ class Sessions(unittest.TestCase):
         self.assertIn("cs: track 1: remove from crate 'Gig' (not marked yet)", self.log.read_text())
         self.assertEqual(len(list((self.tmp / "bk").iterdir())), 1)
 
+    def test_new_cues_only_on_tracks_without_hot_cues_and_only_with_the_claim(self):
+        guesser = Owns(crates=frozenset({"Cues: review"}), new_cues=True)
+
+        def body(ctx):
+            with ctx.write():
+                ids = ctx.add_hot_cues(2, [(100.0, 0x0044FF, "guess"), (200.5, 0x0044FF, "guess")])
+                ctx.set_cue_look(ids[0], 0xFF8000, "")
+
+        done, warnings = self.run_mods([SessionMod("cg", guesser, body)])
+        self.assertEqual(warnings, [])
+        rows = db.connect(self.db).execute("SELECT hotcue, type, position, length, color, label FROM cues "
+                                           "WHERE track_id = 2 AND hotcue >= 0 ORDER BY hotcue").fetchall()
+        self.assertEqual([tuple(r) for r in rows], [(0, 1, 100, 0, 0xFF8000, ""), (1, 1, 200.5, 0, 0x0044FF, "guess")])
+
+        def onto_cued(ctx):
+            with ctx.write():
+                ctx.add_hot_cues(1, [(1.0, 0, "")])
+
+        before = self.digest()
+        _, warnings = self.run_mods([SessionMod("cg", guesser, onto_cued)])
+        self.assertIn("already has hot cues", warnings[0])  # track 1 has 4: never added to, never overwritten
+        for owns in (CRATESYNC_LIKE, Owns(crates=frozenset({"x"}))):
+            _, warnings = self.run_mods([SessionMod("other", owns, body)])
+            self.assertIn("not something other owns", warnings[0])
+        self.assertEqual(self.digest(), before)
+
+    def test_only_one_mod_may_add_cues(self):
+        a, b = (SessionMod(n, Owns(new_cues=True), lambda ctx: None) for n in "ab")
+        _, warnings = mods.vet([a, b])
+        self.assertEqual(len(warnings), 2)
+        self.assertIn("new hot cues and cue colors is also claimed", warnings[0])
+
     def test_writing_around_the_guard_is_refused_by_sqlite(self):
         def body(ctx):
             with ctx.write():
