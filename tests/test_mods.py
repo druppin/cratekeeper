@@ -37,7 +37,7 @@ class Mods(unittest.TestCase):
         m = FakeMod("s", Owns(crates=frozenset({"Next"})), [Change("add_to_crate", 1, crate="Next")])
         before = self.digest()
         planned = self.run_mods([m], dry_run=True)
-        self.assertEqual([mods.describe(c) for c in planned["s"]], ["track 1: add to crate 'Next'"])
+        self.assertEqual(planned["s"], ["track 1: add to crate 'Next'"])
         self.assertEqual(self.digest(), before)
         self.assertFalse((self.tmp / "bk").exists())
 

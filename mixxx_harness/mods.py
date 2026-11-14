@@ -1,35 +1,45 @@
-"""The mod interface (cratesync's docs/restructure.md, step 3).
+"""The mod interface (cratesync's docs/restructure.md, steps 3 and 5).
 
-A mod is any object with `name`, `version`, `owns` (an Owns) and `plan(con) -> [Change]`,
-published by a pip package as an entry point in the "mixxx_harness.mods" group:
+A mod is an object published by a pip package as an entry point in the "mixxx_harness.mods"
+group:
 
     [project.entry-points."mixxx_harness.mods"]
     suggest-next = "mixxx_suggest_next:mod"
 
-The harness gives plan() a read-only connection, checks every change against what the mod
-owns, and only then writes: backup first, one transaction per mod, destructive changes
-logged. Two mods may not own the same crate, field, or track hiding ("one writer per thing"):
-both are skipped with a warning, and every other mod still runs.
+It has `name`, `version`, `owns` (an Owns), and one of:
+- `plan(con) -> [Change]`: given a read-only connection, say what should change. The harness
+  checks every change against what the mod owns, then applies them in one transaction.
+- `session(ctx)`: for work that has to happen in a sequence (write, then tell a server; read
+  what was just written). ctx is a Session: the mod reads through ctx.con and writes only
+  through ctx's methods, each checked against what it owns; any other write is refused by
+  SQLite itself. In a dry run every transaction is rolled back and ctx.dry_run is true.
+
+Before any write, a backup. Removals go to actions.log. Two mods may not claim the same
+thing ("one writer per thing"): both are skipped with a warning, and every other mod still
+runs. So is a mod that strays outside its claim or fails.
 """
 import datetime
-from contextlib import closing
+import sqlite3
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from importlib.metadata import entry_points
 from pathlib import Path
-from typing import Protocol
 
 from mixxx_harness import db
 
 GROUP = "mixxx_harness.mods"
 KINDS = {"add_to_crate", "remove_from_crate", "update_metadata", "remove_track"}
 DESTRUCTIVE = {"remove_from_crate", "remove_track"}
+# What mod code may run on a session's connection: reading, nothing else.
+_READ_ACTIONS = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE}
 
 
 @dataclass(frozen=True)
 class Owns:
     crates: frozenset[str] = frozenset()
+    other_crates: bool = False  # every crate no other mod names; one mod at most
     fields: frozenset[str] = frozenset()  # library columns it may edit (db.METADATA_FIELDS)
-    tracks: bool = False  # may hide tracks from the library (remove_track)
+    tracks: bool = False  # may hide or move tracks and edit their cues; one mod at most
 
 
 @dataclass(frozen=True)
@@ -40,31 +50,27 @@ class Change:
     fields: tuple[tuple[str, str], ...] = ()  # update_metadata, as (column, value) pairs
 
 
-class Mod(Protocol):
-    name: str
-    version: str
-    owns: Owns
-
-    def plan(self, con) -> list[Change]: ...
-
-
 class Refused(ValueError):
     pass
 
 
-def load() -> tuple[list[Mod], list[str]]:
+def load() -> tuple[list, list[str]]:
     """Every installed mod that may run, and a warning for each one skipped."""
     return vet([ep.load() for ep in entry_points(group=GROUP)])
 
 
-def vet(mods: list[Mod]) -> tuple[list[Mod], list[str]]:
+def _claims(m) -> list[str]:
+    return [f"the name {m.name!r}"] + [f"crate {c!r}" for c in m.owns.crates] + \
+           (["every unclaimed crate"] if m.owns.other_crates else []) + \
+           [f"field {f!r}" for f in m.owns.fields] + (["tracks and cues"] if m.owns.tracks else [])
+
+
+def vet(mods: list) -> tuple[list, list[str]]:
     """Skip every mod in a conflict (both sides: neither is "first"), or claiming fields that
-    can't be edited. The rest run."""
+    can't be edited, or offering neither plan() nor session(). The rest run."""
     owners: dict[str, list[str]] = {}
     for m in mods:
-        claims = [f"the name {m.name!r}"] + [f"crate {c!r}" for c in m.owns.crates] + \
-                 [f"field {f!r}" for f in m.owns.fields] + (["track hiding"] if m.owns.tracks else [])
-        for claim in claims:
+        for claim in _claims(m):
             owners.setdefault(claim, []).append(m.name)
     why: dict[str, list[str]] = {}
     for claim, names in owners.items():
@@ -75,19 +81,25 @@ def vet(mods: list[Mod]) -> tuple[list[Mod], list[str]]:
         bad = m.owns.fields - db.METADATA_FIELDS
         if bad:
             why.setdefault(m.name, []).append(f"claims fields that aren't editable: {sorted(bad)}")
+        if not (hasattr(m, "plan") or hasattr(m, "session")):
+            why.setdefault(m.name, []).append("has neither plan() nor session()")
     return [m for m in mods if m.name not in why], [f"skipped {n}: {'; '.join(r)}" for n, r in sorted(why.items())]
 
 
-def check(mod: Mod, changes: list[Change]) -> None:
+def _may_write_crate(owns: Owns, crate: str, named_by_others: set[str]) -> bool:
+    return crate in owns.crates or (owns.other_crates and crate not in named_by_others)
+
+
+def check(mod, changes: list[Change], named_by_others: set[str] = frozenset()) -> None:
     for ch in changes:
         if ch.kind not in KINDS:
             raise Refused(f"unknown change {ch.kind!r}")
-        if ch.kind in ("add_to_crate", "remove_from_crate") and ch.crate not in mod.owns.crates:
+        if ch.kind in ("add_to_crate", "remove_from_crate") and not _may_write_crate(mod.owns, ch.crate, named_by_others):
             raise Refused(f"crate {ch.crate!r} isn't one it owns")
         if ch.kind == "update_metadata" and not {k for k, _ in ch.fields} <= mod.owns.fields:
             raise Refused(f"fields {sorted(k for k, _ in ch.fields)} aren't all its own")
         if ch.kind == "remove_track" and not mod.owns.tracks:
-            raise Refused(f"doesn't own track hiding")
+            raise Refused("doesn't own tracks and cues")
 
 
 def describe(ch: Change) -> str:
@@ -96,36 +108,155 @@ def describe(ch: Change) -> str:
     return f"track {ch.track_id}: {what}"
 
 
-def run(db_path: str | Path, mods: list[Mod], backup_dir: str | Path, actions_log: str | Path,
-        dry_run: bool = True) -> tuple[dict[str, list[Change]], list[str]]:
-    """Plan every mod that passes vet(), skip any whose plan fails or strays outside its
-    claim, then (unless dry_run) back up and apply, one transaction per mod.
-    Returns ({mod name: changes}, warnings about skipped mods)."""
+def _log(actions_log, name: str, line: str) -> None:
+    with open(actions_log, "a", encoding="utf-8") as f:
+        f.write(f"{datetime.datetime.now().isoformat(timespec='seconds')} {name}: {line}\n")
+
+
+class Session:
+    """What a session mod gets. Read through `con`; write inside `with ctx.write():` through
+    the methods below. `when` is "before" or "after" (Mixxx) or "sync"; `done` lists every
+    write so far, as text."""
+
+    def __init__(self, con, mod, named_by_others: set[str], when: str, dry_run: bool,
+                 db_path: Path, actions_log: Path):
+        self.con, self.when, self.dry_run, self.db_path = con, when, dry_run, Path(db_path)
+        self.done: list[str] = []
+        self._mod, self._others, self._actions_log = mod, named_by_others, actions_log
+        self._harness = False
+        self._in_write = False
+        con.set_authorizer(self._authorize)
+
+    def _authorize(self, action, *_):
+        return sqlite3.SQLITE_OK if self._harness or action in _READ_ACTIONS else sqlite3.SQLITE_DENY
+
+    @contextmanager
+    def _as_harness(self):
+        self._harness = True
+        try:
+            yield
+        finally:
+            self._harness = False
+
+    @contextmanager
+    def write(self):
+        """One transaction: committed at the end, rolled back on an error or in a dry run."""
+        if self._in_write:
+            raise Refused("ctx.write() is already open")
+        if db.mixxx_running():
+            raise db.MixxxRunning("Mixxx is running; close it before changing its database")
+        with self._as_harness():
+            self.con.execute("BEGIN IMMEDIATE")
+        self._in_write = True
+        pending: list[str] = []
+        self._pending = pending
+        try:
+            yield self
+        except BaseException:
+            with self._as_harness():
+                self.con.execute("ROLLBACK")
+            raise
+        finally:
+            self._in_write = False
+        with self._as_harness():
+            self.con.execute("ROLLBACK" if self.dry_run else "COMMIT")
+        if not self.dry_run:
+            for line in pending:
+                _log(self._actions_log, self._mod.name, line)
+
+    def _do(self, what: str, allowed: bool, fn, *args, destructive: bool = False, why: str = ""):
+        if not self._in_write:
+            raise Refused(f"{what}: writes go inside `with ctx.write():`")
+        if not allowed:
+            raise Refused(f"{what}: not something {self._mod.name} owns")
+        with self._as_harness():
+            result = fn(self.con, *args)
+        self.done.append(what)
+        if destructive:
+            self._pending.append(what + (f" ({why})" if why else ""))
+        return result
+
+    def add_to_crate(self, crate: str, tid: int) -> None:
+        self._do(f"track {tid}: add to crate {crate!r}", _may_write_crate(self._mod.owns, crate, self._others),
+                 db.add_to_crate, crate, tid)
+
+    def remove_from_crate(self, crate: str, tid: int, why: str = "") -> None:
+        self._do(f"track {tid}: remove from crate {crate!r}", _may_write_crate(self._mod.owns, crate, self._others),
+                 db.remove_from_crate, crate, tid, destructive=True, why=why)
+
+    def empty_crate(self, crate: str, tids, why: str = "") -> None:
+        for tid in tids:
+            self.remove_from_crate(crate, tid, why)
+
+    def update_metadata(self, tid: int, fields: dict) -> None:
+        self._do(f"track {tid}: set {fields}", set(fields) <= self._mod.owns.fields, db.update_metadata, tid, fields)
+
+    def remove_track(self, tid: int, why: str = "") -> None:
+        self._do(f"track {tid}: hide from the library", self._mod.owns.tracks, db.remove_track, tid,
+                 destructive=True, why=why)
+
+    def move_track(self, tid: int, new_path: str) -> None:
+        self._do(f"track {tid}: move to {new_path}", self._mod.owns.tracks, db.move_track, tid, new_path)
+
+    def copy_hot_cues(self, src: int, dst: int, shift: float = 0.0) -> list[tuple[int, int]]:
+        return self._do(f"track {dst}: copy hot cues from track {src}, shifted {shift}", self._mod.owns.tracks,
+                        db.copy_hot_cues, src, dst, shift)
+
+    def set_cue_position(self, cue_id: int, position: float) -> None:
+        self._do(f"cue {cue_id}: move to {position}", self._mod.owns.tracks, db.set_cue_position, cue_id, position)
+
+
+def run(db_path: str | Path, mods: list, backup_dir: str | Path, actions_log: str | Path,
+        dry_run: bool = True, when: str = "before", keep: int = 20) -> tuple[dict[str, list[str]], list[str]]:
+    """Run every mod that passes vet(): plan mods first (each checked, then one transaction
+    each), then session mods. A mod that fails or strays is skipped; earlier mods keep what
+    they wrote. Unless dry_run, back up first. Returns ({mod name: what it changed, as
+    text}, warnings about skipped mods)."""
     mods, warnings = vet(mods)
-    planned = {}
+    named = {m.name: set(m.owns.crates) for m in mods}
+    others = {m.name: set().union(*(c for n, c in named.items() if n != m.name)) for m in mods}
+    planned: dict[str, list[Change]] = {}
     with closing(db.connect(db_path)) as con:
-        for m in mods:
+        for m in [m for m in mods if not hasattr(m, "session")]:
             try:
                 changes = list(m.plan(con))
-                check(m, changes)
+                check(m, changes, others[m.name])
             except Exception as e:  # one broken mod mustn't stop the others
                 warnings.append(f"skipped {m.name}: {e}" if isinstance(e, Refused) else f"skipped {m.name}: plan() failed: {e!r}")
                 continue
             planned[m.name] = changes
-    mods = [m for m in mods if m.name in planned]
-    if dry_run or not any(planned.values()):
-        return planned, warnings
-    db.backup_kept(db_path, backup_dir, "before-mods")
+    sessions = [m for m in mods if hasattr(m, "session")]
+    out = {name: [describe(c) for c in changes] for name, changes in planned.items()}
+    if dry_run or not (any(planned.values()) or sessions):
+        if dry_run:
+            out.update(_run_sessions(db_path, sessions, others, when, True, actions_log, warnings))
+        return out, warnings
+    db.backup_kept(db_path, backup_dir, f"{when}-mods", keep)
     with closing(db.connect(db_path, write=True)) as con:
-        for m in mods:
+        for name, changes in planned.items():
             with db.write(con):  # all or nothing per mod; a later mod's failure keeps earlier ones
-                for ch in planned[m.name]:
+                for ch in changes:
                     _apply(con, ch)
-            with open(actions_log, "a", encoding="utf-8") as log:
-                for ch in planned[m.name]:
-                    if ch.kind in DESTRUCTIVE:
-                        log.write(f"{datetime.datetime.now().isoformat(timespec='seconds')} {m.name}: {describe(ch)}\n")
-    return planned, warnings
+            for ch in changes:
+                if ch.kind in DESTRUCTIVE:
+                    _log(actions_log, name, describe(ch))
+    out.update(_run_sessions(db_path, sessions, others, when, False, actions_log, warnings))
+    return out, warnings
+
+
+def _run_sessions(db_path, sessions, others, when, dry_run, actions_log, warnings) -> dict[str, list[str]]:
+    out = {}
+    for m in sessions:
+        try:
+            with closing(db.connect(db_path, write=True)) as con:
+                ctx = Session(con, m, others[m.name], when, dry_run, db_path, actions_log)
+                try:
+                    m.session(ctx)
+                finally:
+                    out[m.name] = ctx.done  # whatever was committed before a failure stays
+        except Exception as e:
+            warnings.append(f"{m.name} stopped: {e!r}" + (" (its writes before this were kept)" if out.get(m.name) and not dry_run else ""))
+    return out
 
 
 def _apply(con, ch: Change) -> None:

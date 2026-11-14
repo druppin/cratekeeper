@@ -1,0 +1,171 @@
+import hashlib
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from mixxx_harness import db, mods
+from mixxx_harness.mods import Change, Owns, Refused
+from mixxx_harness.testing import make_db
+
+CRATESYNC_LIKE = Owns(other_crates=True, fields=frozenset({"genre"}), tracks=True)
+
+
+class SessionMod:
+    def __init__(self, name, owns, body):
+        self.name, self.version, self.owns, self.body = name, "0", owns, body
+
+    def session(self, ctx):
+        self.body(ctx)
+
+
+class PlanMod:
+    def __init__(self, name, owns, changes):
+        self.name, self.version, self.owns, self.changes = name, "0", owns, changes
+
+    def plan(self, con):
+        return self.changes
+
+
+class Sessions(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.db = self.tmp / "mixxxdb.sqlite"
+        make_db(self.db, [(str(self.tmp / "a.mp3"), 4), (str(self.tmp / "b.mp3"), 0)], str(self.tmp))
+        patcher = mock.patch.object(db, "mixxx_running", return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.log = self.tmp / "actions.log"
+
+    def run_mods(self, ms, dry_run=False):
+        return mods.run(self.db, ms, self.tmp / "bk", self.log, dry_run=dry_run, when="after")
+
+    def members(self, crate):
+        return list(db.crate_members(db.connect(self.db), crate))
+
+    def digest(self):
+        return hashlib.sha256(self.db.read_bytes()).hexdigest()
+
+    def test_a_sequence_commits_and_reads_its_own_writes(self):
+        seen = []
+
+        def body(ctx):
+            self.assertEqual(ctx.when, "after")
+            with ctx.write():
+                ctx.add_to_crate("Gig", 1)
+                seen.append(list(db.crate_members(ctx.con, "Gig")))  # read inside the transaction
+                ctx.update_metadata(1, {"genre": "dnb"})
+            with ctx.write():
+                ctx.remove_from_crate("Gig", 1, why="not marked yet")
+                ctx.add_to_crate("Gig", 2)
+
+        done, warnings = self.run_mods([SessionMod("cs", CRATESYNC_LIKE, body)])
+        self.assertEqual((warnings, seen, self.members("Gig")), ([], [[1]], [2]))
+        self.assertEqual(len(done["cs"]), 4)
+        self.assertIn("cs: track 1: remove from crate 'Gig' (not marked yet)", self.log.read_text())
+        self.assertEqual(len(list((self.tmp / "bk").iterdir())), 1)
+
+    def test_writing_around_the_guard_is_refused_by_sqlite(self):
+        def body(ctx):
+            with ctx.write():
+                ctx.con.execute("INSERT INTO crates (name) VALUES ('sneaky')")
+
+        for sql in ("DELETE FROM cues", "UPDATE library SET genre = 'x'", "DROP TABLE crates",
+                    "PRAGMA user_version = 5", "COMMIT", "ATTACH 'x.db' AS x"):
+            before = self.digest()
+            done, warnings = self.run_mods([SessionMod("cs", CRATESYNC_LIKE,
+                                                       lambda ctx, sql=sql: ctx.con.execute(sql))])
+            self.assertIn("not authorized", warnings[0], sql)
+            self.assertEqual(self.digest(), before, sql)
+        _, warnings = self.run_mods([SessionMod("cs", CRATESYNC_LIKE, body)])
+        self.assertIn("not authorized", warnings[0])
+        self.assertEqual(db.connect(self.db).execute("SELECT count(*) FROM crates WHERE name = 'sneaky'").fetchone()[0], 0)
+
+    def test_writes_outside_a_transaction_or_a_claim_are_refused(self):
+        cases = [
+            (CRATESYNC_LIKE, lambda ctx: ctx.add_to_crate("Gig", 1)),  # no ctx.write()
+            (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.add_to_crate("Gig", 1)),
+            (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.update_metadata(1, {"genre": "x"})),
+            (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.remove_track(1)),
+            (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.move_track(1, "/x.mp3")),
+            (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.copy_hot_cues(1, 2)),
+            (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.set_cue_position(1, 0.0)),
+            (CRATESYNC_LIKE, lambda ctx: ctx.update_metadata(1, {"title": "x"})),  # field not claimed
+        ]
+        for i, (owns, write) in enumerate(cases):
+            def body(ctx, write=write, wrapped=i > 0):
+                if wrapped:
+                    with ctx.write():
+                        write(ctx)
+                else:
+                    write(ctx)
+            before = self.digest()
+            _, warnings = self.run_mods([SessionMod("m", owns, body)])
+            self.assertIn("Refused", warnings[0], i)
+            self.assertEqual(self.digest(), before, i)
+
+    def test_catch_all_crates_exclude_crates_other_mods_name(self):
+        def body(ctx):
+            with ctx.write():
+                ctx.add_to_crate("Genre: dnb", 1)  # nobody names it: the catch-all owns it
+            with ctx.write():
+                ctx.add_to_crate("Suggested next", 1)  # named by the plan mod: refused
+
+        suggest = PlanMod("suggest", Owns(crates=frozenset({"Suggested next"})), [])
+        _, warnings = self.run_mods([SessionMod("cs", CRATESYNC_LIKE, body), suggest])
+        self.assertEqual(self.members("Genre: dnb"), [1])
+        self.assertEqual(self.members("Suggested next"), [])
+        self.assertTrue(warnings and "Suggested next" in warnings[0], warnings)
+
+    def test_dry_run_rolls_everything_back_and_reports_it(self):
+        flags = []
+
+        def body(ctx):
+            flags.append(ctx.dry_run)
+            with ctx.write():
+                ctx.add_to_crate("Gig", 1)
+                ctx.remove_track(2, why="test")
+
+        before = self.digest()
+        done, warnings = self.run_mods([SessionMod("cs", CRATESYNC_LIKE, body)], dry_run=True)
+        self.assertEqual(done["cs"], ["track 1: add to crate 'Gig'", "track 2: hide from the library"])
+        self.assertEqual((flags, warnings, self.digest()), ([True], [], before))
+        self.assertFalse(self.log.exists())
+        self.assertFalse((self.tmp / "bk").exists())
+
+    def test_a_failing_session_keeps_its_committed_writes_and_others_run(self):
+        def body(ctx):
+            with ctx.write():
+                ctx.add_to_crate("Gig", 1)
+            with ctx.write():
+                ctx.add_to_crate("Gig", 2)
+                raise ConnectionError("pe1950 went away")
+
+        other = PlanMod("other", Owns(crates=frozenset({"Mine"})), [Change("add_to_crate", 2, crate="Mine")])
+        done, warnings = self.run_mods([SessionMod("cs", CRATESYNC_LIKE, body), other])
+        self.assertEqual(self.members("Gig"), [1])  # first transaction kept, second rolled back
+        self.assertEqual(self.members("Mine"), [2])
+        self.assertIn("cs stopped: ConnectionError('pe1950 went away') (its writes before this were kept)", warnings)
+
+    def test_session_writes_wait_for_mixxx_to_close(self):
+        def body(ctx):
+            with mock.patch.object(db, "mixxx_running", return_value=True):
+                with ctx.write():
+                    ctx.add_to_crate("Gig", 1)
+
+        _, warnings = self.run_mods([SessionMod("cs", CRATESYNC_LIKE, body)])
+        self.assertIn("MixxxRunning", warnings[0])
+        self.assertEqual(self.members("Gig"), [])
+
+    def test_only_one_catch_all_and_one_tracks_owner(self):
+        for a, b in ((Owns(other_crates=True), Owns(other_crates=True)), (Owns(tracks=True), Owns(tracks=True))):
+            ok, warnings = mods.vet([SessionMod("a", a, None), SessionMod("b", b, None)])
+            self.assertEqual((ok, len(warnings)), ([], 2))
+        ok, warnings = mods.vet([type("Nothing", (), {"name": "n", "version": "0", "owns": Owns()})()])
+        self.assertEqual(ok, [])
+        self.assertIn("neither plan() nor session()", warnings[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

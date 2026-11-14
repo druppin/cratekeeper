@@ -44,7 +44,10 @@ def connect(path: str | Path, write: bool = False) -> sqlite3.Connection:
     if not Path(path).is_file():
         raise FileNotFoundError(path)
     # isolation_level=None: no implicit transactions; writes go through `with write(con):`.
-    con = sqlite3.connect(f"file:{path}?mode={'rw' if write else 'ro'}", uri=True, isolation_level=None)
+    # cached_statements=0: a write connection may carry a session's authorizer (mods.Session),
+    # which SQLite only consults when a statement is prepared, so nothing may be reused.
+    con = sqlite3.connect(f"file:{path}?mode={'rw' if write else 'ro'}", uri=True, isolation_level=None,
+                          cached_statements=0 if write else 128)
     con.row_factory = sqlite3.Row
     if write and (version := schema_version(con)) not in VERIFIED_SCHEMAS:
         con.close()

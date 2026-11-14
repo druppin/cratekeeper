@@ -63,21 +63,22 @@ def notify(message: str) -> None:
         pass  # no notification daemon: the log still has it
 
 
-def apply_mods(cfg: Config, when: str) -> None:
+def apply_mods(cfg: Config, when: str) -> None:  # when: "before" or "after" Mixxx
     """Apply every mod's plan. Never raises: Mixxx must start whatever a mod does."""
     try:
         installed, warnings = mods.load()
-        planned, more = mods.run(cfg.mixxx_db, installed, cfg.backup_dir, cfg.actions_log, dry_run=False)
+        planned, more = mods.run(cfg.mixxx_db, installed, cfg.backup_dir, cfg.actions_log, dry_run=False,
+                                 when=when, keep=cfg.backups_kept)
     except Exception:
-        log.exception("%s: applying mods failed; nothing from this round was written", when)
+        log.exception("%s Mixxx: applying mods failed", when)
         notify("Mod changes failed; see the harness log.")
         return
     for w in warnings + more:
-        log.warning("%s: %s", when, w)
+        log.warning("%s Mixxx: %s", when, w)
     if warnings or more:
         notify(f"{len(warnings + more)} mod(s) skipped; see the harness log.")
     for name, changes in planned.items():
-        log.info("%s: %s applied %d change(s)", when, name, len(changes))
+        log.info("%s Mixxx: %s made %d change(s)", when, name, len(changes))
 
 
 def launch(cfg: Config) -> int:
@@ -85,11 +86,10 @@ def launch(cfg: Config) -> int:
         log.error("Mixxx is already running; close it and launch again")
         notify("Mixxx is already open, so mod changes weren't applied. Close it and open it again.")
         return 1
-    log.info("backup: %s", db.backup_kept(cfg.mixxx_db, cfg.backup_dir, "before", cfg.backups_kept))
-    apply_mods(cfg, "before Mixxx")
+    apply_mods(cfg, "before")  # backs up first whenever a mod may write
     code = subprocess.run(cfg.mixxx_cmd).returncode
     log.info("Mixxx exited with %s", code)
-    apply_mods(cfg, "after Mixxx")
+    apply_mods(cfg, "after")
     return 0
 
 
@@ -102,6 +102,6 @@ def plan(cfg: Config) -> int:
         print("no mods installed")
     for name, changes in planned.items():
         print(f"{name}: {len(changes)} change(s)")
-        for ch in changes:
-            print("  " + mods.describe(ch))
+        for line in changes:
+            print("  " + line)
     return 0
