@@ -129,8 +129,14 @@ def launch(cfg: Config) -> int:
     # Held until Mixxx closes: mixxx_running() alone misses a launcher still in its "before" step.
     with launch_lock(cfg.state_dir / "launch.lock") as got:
         if not got:
-            log.error("another launch is already in progress")
-            notify("Mixxx is already starting; give it a moment.")
+            other = read_progress(cfg.state_dir / "launch.json") or {}
+            log.error("another launch is already in progress (step %s)", other.get("step", "?"))
+            if other.get("step") == STEPS:
+                notify("Mixxx is still saving changes from your last session; open it again in a minute.")
+            elif other.get("step") == 2:
+                notify("Mixxx is already open or opening.")
+            else:
+                notify("Mixxx is already starting; give it a moment.")
             return 1
         return _launch(cfg)
 

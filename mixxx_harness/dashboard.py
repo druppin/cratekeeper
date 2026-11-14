@@ -93,6 +93,7 @@ class Dashboard(QTabWidget):
 def main(cfg) -> int:
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("Mixxx harness")
+    app.setDesktopFileName("mixxx-harness-dashboard")  # KDE takes the window's icon from that menu entry
     installed, warnings = mods.load()
     window = Dashboard(cfg, installed, warnings)
     window.show()

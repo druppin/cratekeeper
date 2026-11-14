@@ -91,6 +91,12 @@ class Host(unittest.TestCase):
             self.assertTrue(got)
             self.assertEqual(host.launch(self.cfg), 1)
         self.assertFalse(self.marker.exists())
+        self.assertIn("already starting", self.notify.call_args[0][0])
+        with host.launch_lock(self.cfg.state_dir / "launch.lock"):
+            host.Progress(self.cfg.state_dir / "launch.json").step(host.STEPS, "Applying mod changes after Mixxx closed")
+            self.assertEqual(host.launch(self.cfg), 1)
+        self.assertIn("still saving changes", self.notify.call_args[0][0])  # 16:37: the last session was finishing
+        (self.cfg.state_dir / "launch.json").unlink()
         self.assertEqual(host.launch(self.cfg), 0)  # released once the first launcher is done
         self.assertTrue(self.marker.exists())
 
