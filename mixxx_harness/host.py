@@ -14,10 +14,12 @@ Config: ~/.config/mixxx-harness/config.toml (or $MIXXX_HARNESS_CONFIG); every ke
     live_mods = []                       # mods allowed to write their own crates while Mixxx runs
 """
 import contextlib
+import json
 import logging
 import os
 import shlex
 import subprocess
+import time
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -138,17 +140,67 @@ def _launch(cfg: Config) -> int:
         log.error("Mixxx is already running; close it and launch again")
         notify("Mixxx is already open, so mod changes weren't applied. Close it and open it again.")
         return 1
-    apply_mods(cfg, "before")  # backs up first whenever a mod may write
-    stop, threads = start_live(cfg)
+    progress = Progress(cfg.state_dir / "launch.json")
+    logging.getLogger().addHandler(progress)
     try:
-        code = subprocess.run(cfg.mixxx_cmd).returncode
+        progress.step(1, "Applying mod changes before Mixxx opens")
+        apply_mods(cfg, "before")  # backs up first whenever a mod may write
+        progress.step(2, "Opening Mixxx")
+        stop, threads = start_live(cfg)
+        try:
+            code = subprocess.run(cfg.mixxx_cmd).returncode
+        finally:
+            stop.set()
+            for t in threads:
+                t.join(timeout=10)
+        log.info("Mixxx exited with %s", code)
+        progress.step(3, "Applying mod changes after Mixxx closed")
+        apply_mods(cfg, "after")
     finally:
-        stop.set()
-        for t in threads:
-            t.join(timeout=10)
-    log.info("Mixxx exited with %s", code)
-    apply_mods(cfg, "after")
+        logging.getLogger().removeHandler(progress)
+        progress.path.unlink(missing_ok=True)
     return 0
+
+
+STEPS = 3
+
+
+class Progress(logging.Handler):
+    """The launch's current step for the dashboard, in a small JSON file. Each log line
+    becomes its detail ("applied 148 of 298 changes"). Cosmetic: a failed write is ignored."""
+
+    def __init__(self, path: Path):
+        super().__init__(logging.INFO)
+        self.path = path
+        self.state = {"pid": os.getpid()}
+
+    def step(self, n: int, text: str) -> None:
+        self.state.update(step=n, text=text, since=time.time(), detail="")
+        self._write()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.state["detail"] = record.getMessage().splitlines()[0][:200]
+        self._write()
+
+    def _write(self) -> None:
+        tmp = self.path.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps(self.state))
+            os.replace(tmp, self.path)
+        except OSError:
+            pass
+
+
+def read_progress(path: Path) -> dict | None:
+    """The running launch's progress, or None if none is running (a killed launcher's file is ignored)."""
+    try:
+        state = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    # shortcut: the liveness check is Linux-only; elsewhere a killed launcher's file shows until the next launch.
+    if os.name != "nt" and not Path(f"/proc/{state.get('pid')}").exists():
+        return None
+    return state
 
 
 def plan(cfg: Config) -> int:

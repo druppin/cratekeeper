@@ -2,11 +2,15 @@
 mods, what each owns, and any warnings. A mod offers a page with an optional method
 `page() -> QWidget`. Needs PySide6 (`pip install mixxx-harness[gui]`)."""
 import sys
+import time
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QLabel, QTabWidget, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import QApplication, QLabel, QProgressBar, QTabWidget, QVBoxLayout, QWidget
 
-from mixxx_harness import db, mods
+from mixxx_harness import db, host, mods
+
+# shortcut: Mixxx doesn't say when its window is up, so step 2 counts as done after this. Use a real signal if Mixxx gains one.
+MIXXX_OPENS_WITHIN = 60  # seconds; it took ~35 s on 2026-11-14
 
 
 def summary(cfg, installed, warnings) -> str:
@@ -35,6 +39,36 @@ def summary(cfg, installed, warnings) -> str:
     return "\n".join(lines)
 
 
+class LaunchProgress(QWidget):
+    """While a launch runs: its step, a busy bar, seconds elapsed and its latest log line."""
+
+    def __init__(self, path):
+        super().__init__()
+        self.path = path
+        self.label, self.bar, self.detail = QLabel(), QProgressBar(), QLabel()
+        self.bar.setRange(0, 0)  # busy: mods can't say how far along they are
+        self.detail.setWordWrap(True)
+        layout = QVBoxLayout(self)
+        for w in (self.label, self.bar, self.detail):
+            layout.addWidget(w)
+        self.timer = QTimer(self, interval=1000, timeout=self.refresh)
+        self.timer.start()
+        self.refresh()
+
+    def refresh(self):
+        s = host.read_progress(self.path)
+        if not s:
+            self.hide()
+            return
+        elapsed = int(time.time() - s["since"])
+        running = s["step"] == 2 and elapsed >= MIXXX_OPENS_WITHIN
+        self.label.setText("Mixxx is running." if running else
+                           f"Launching Mixxx, step {s['step']} of {host.STEPS}: {s['text']} ({elapsed} s)")
+        self.bar.setVisible(not running)
+        self.detail.setText("" if running else s.get("detail", ""))
+        self.show()
+
+
 class Dashboard(QTabWidget):
     def __init__(self, cfg, installed, warnings):
         super().__init__()
@@ -45,6 +79,7 @@ class Dashboard(QTabWidget):
         label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout = QVBoxLayout(home)
         layout.addWidget(label)
+        layout.addWidget(LaunchProgress(cfg.state_dir / "launch.json"))
         layout.addStretch()
         self.addTab(home, "Harness")
         for m in installed:

@@ -57,16 +57,19 @@ class Host(unittest.TestCase):
             host.load_config(str(bad))
 
     def test_launch_applies_before_and_after_mixxx(self):
-        seen = []
+        seen, steps = [], []
 
         class Watches(FakeMod):
             def plan(this, con):
                 seen.append(self.marker.exists())  # did "Mixxx" run yet?
+                steps.append(host.read_progress(self.cfg.state_dir / "launch.json")["step"])
                 return [Change("add_to_crate", 1, crate="Next")]
 
         with mock.patch.object(mods, "load", return_value=([Watches("w", Owns(crates=frozenset({"Next"})), [])], [])):
             self.assertEqual(host.launch(self.cfg), 0)
         self.assertEqual(seen, [False, True])
+        self.assertEqual(steps, [1, 3])  # what the dashboard was shown during each mod pass
+        self.assertFalse((self.cfg.state_dir / "launch.json").exists())  # gone once the launch ends
         self.assertEqual(list(db.crate_members(db.connect(self.cfg.mixxx_db), "Next")), [1])
         self.assertEqual(len(list(self.cfg.backup_dir.iterdir())), 2)  # backups_kept = 2
 
@@ -101,6 +104,34 @@ class Host(unittest.TestCase):
         self.assertEqual(out.getvalue().splitlines(),
                          ["skipped x: crate 'Y' is also claimed by z", "s: 1 change(s)", "  track 1: add to crate 'Next'"])
         self.assertEqual(self.cfg.mixxx_db.read_bytes(), before)
+
+    @unittest.skipIf(QApplication is None, "needs PySide6 (uv sync, dev group)")
+    def test_dashboard_shows_launch_progress(self):
+        from mixxx_harness import dashboard
+        app = QApplication.instance() or QApplication([])
+        self.cfg.state_dir.mkdir(parents=True)  # launch_lock() makes it in a real launch
+        path = self.cfg.state_dir / "launch.json"
+        p = dashboard.LaunchProgress(path)
+        self.assertTrue(p.isHidden())  # no launch running
+        progress = host.Progress(path)
+        progress.step(1, "Applying mod changes before Mixxx opens")
+        progress.emit(mock.Mock(getMessage=lambda: "applied 148 of 298 changes"))
+        p.refresh()
+        self.assertFalse(p.isHidden())
+        self.assertIn("step 1 of 3: Applying mod changes", p.label.text())
+        self.assertEqual(p.detail.text(), "applied 148 of 298 changes")
+        progress.step(2, "Opening Mixxx")
+        progress.state["since"] -= dashboard.MIXXX_OPENS_WITHIN
+        progress._write()
+        p.refresh()
+        self.assertEqual(p.label.text(), "Mixxx is running.")
+        self.assertTrue(p.bar.isHidden())
+        progress.state["pid"] = 2 ** 22 + 1  # above Linux's pid limit: a launcher that was killed
+        progress._write()
+        p.refresh()
+        self.assertTrue(p.isHidden())
+        p.close()
+        app.processEvents()
 
     @unittest.skipIf(QApplication is None, "needs PySide6 (uv sync, dev group)")
     def test_dashboard_shows_mod_pages_and_survives_a_broken_one(self):
