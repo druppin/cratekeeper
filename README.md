@@ -3,7 +3,7 @@
 A small core that owns all access to Mixxx's `mixxxdb.sqlite` and decides when writes happen.
 Everything else plugs in as a mod: cratesync first, later the set builder and
 [mixxx-suggest-next](https://github.com/druppin/mixxx-suggest-next). Plan: cratesync's
-`docs/restructure.md`. Status (2026-11-13): steps 2-4 done. `mixxx_harness.db` (the only way into the database),
+`docs/restructure.md`. Status (2026-11-13): steps 2-5 and 8 done. `mixxx_harness.db` (the only way into the database),
 `mixxx_harness.mods` (the mod interface), `mixxx_harness.host` (launch, plan, dashboard) and
 `mixxx_harness.testing` (throwaway test databases). Tests: `uv run python -m unittest discover tests`.
 
@@ -16,7 +16,7 @@ python -m mixxx_harness dashboard   # one tab per mod page (needs the gui extra:
 ```
 
 Config is optional: `~/.config/mixxx-harness/config.toml` (or `$MIXXX_HARNESS_CONFIG`), with
-`mixxx_db`, `mixxx_cmd`, `state_dir`, `actions_log`, `backups_kept`; defaults are in
+`mixxx_db`, `mixxx_cmd`, `state_dir`, `actions_log`, `backups_kept`, `live_mods` (off: `[]`); defaults are in
 `mixxx_harness/host.py`. If a mod fails, Mixxx still starts, and the problem goes to the log
 (`<state_dir>/host.log`) and a desktop notification.
 
@@ -26,8 +26,11 @@ Nothing goes in the core that isn't one of these.
 
 1. **Writes happen only while Mixxx is closed.** A write is refused if a `mixxx` process
    exists, checked when connecting and again right before each transaction. Done:
-   `mixxx_harness.db` (`connect(write=True)`, `write()`). Live writes are a later, opt-in
-   exception (plan step 8), limited to rows a mod owns.
+   `mixxx_harness.db` (`connect(write=True)`, `write()`). **One exception, live writes**
+   (`mixxx_harness/live.py`, 2026-11-13): a mod that asks (`Owns(live=True)`) and that you
+   allow in the config (`live_mods`) may set which tracks are in crates it names, while Mixxx
+   runs. Nothing else. Each update is one short transaction; if Mixxx holds a lock it's skipped,
+   never waited on. Live updates are logged to `host.log`, not `actions.log` (they'd flood it).
 2. **A backup is taken before writing,** through SQLite's backup API (consistent even with a
    WAL). `db.backup()`; `db.backup_kept()` keeps the newest 20, and the host backs up before every launch.
 3. **The schema version is checked; an unverified one means no writes.** Mixxx stores it in
@@ -80,6 +83,13 @@ transaction, and logs removals to `actions.log`. Change kinds: `add_to_crate`,
 `remove_from_crate`, `update_metadata`, `remove_track`.
 
 A mod can also offer a dashboard page: an optional `page()` method returning a PySide6 widget.
+
+A mod that should update its crates while Mixxx runs (like "Suggested next") sets
+`Owns(crates=frozenset({"Suggested next"}), live=True)` and has `live(writer, stop)`: the host
+runs it in a thread while Mixxx runs. It loops until `stop.is_set()`, calling
+`writer.set_crate("Suggested next", track_ids)`, which returns False when it skipped a busy
+moment. You allow it with `live_mods = ["suggest-next"]` in the config. Mixxx shows the new
+tracks after you click another crate and back.
 
 Not covered yet: a mod that reads and writes in a sequence (cratesync's cue check copies cues
 and moves a track to a new file). Step 5 decides that.

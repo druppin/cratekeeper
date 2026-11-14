@@ -40,6 +40,7 @@ class Owns:
     other_crates: bool = False  # every crate no other mod names; one mod at most
     fields: frozenset[str] = frozenset()  # library columns it may edit (db.METADATA_FIELDS)
     tracks: bool = False  # may hide or move tracks and edit their cues; one mod at most
+    live: bool = False  # asks to set its named crates' tracks while Mixxx runs (live.py); you allow it in config
 
 
 @dataclass(frozen=True)
@@ -81,8 +82,10 @@ def vet(mods: list) -> tuple[list, list[str]]:
         bad = m.owns.fields - db.METADATA_FIELDS
         if bad:
             why.setdefault(m.name, []).append(f"claims fields that aren't editable: {sorted(bad)}")
-        if not (hasattr(m, "plan") or hasattr(m, "session")):
-            why.setdefault(m.name, []).append("has neither plan() nor session()")
+        if not (hasattr(m, "plan") or hasattr(m, "session") or hasattr(m, "live")):
+            why.setdefault(m.name, []).append("has neither plan(), session() nor live()")
+        if m.owns.live and not m.owns.crates:
+            why.setdefault(m.name, []).append("asks for live writes but names no crates")
     return [m for m in mods if m.name not in why], [f"skipped {n}: {'; '.join(r)}" for n, r in sorted(why.items())]
 
 
@@ -217,7 +220,7 @@ def run(db_path: str | Path, mods: list, backup_dir: str | Path, actions_log: st
     others = {m.name: set().union(*(c for n, c in named.items() if n != m.name)) for m in mods}
     planned: dict[str, list[Change]] = {}
     with closing(db.connect(db_path)) as con:
-        for m in [m for m in mods if not hasattr(m, "session")]:
+        for m in [m for m in mods if hasattr(m, "plan") and not hasattr(m, "session")]:
             try:
                 changes = list(m.plan(con))
                 check(m, changes, others[m.name])
@@ -226,6 +229,7 @@ def run(db_path: str | Path, mods: list, backup_dir: str | Path, actions_log: st
                 continue
             planned[m.name] = changes
     sessions = [m for m in mods if hasattr(m, "session")]
+    mods = [m for m in mods if hasattr(m, "plan") or hasattr(m, "session")]  # live-only mods: live.py
     out = {name: [describe(c) for c in changes] for name, changes in planned.items()}
     if dry_run or not (any(planned.values()) or sessions):
         if dry_run:

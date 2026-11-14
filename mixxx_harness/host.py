@@ -11,6 +11,7 @@ Config: ~/.config/mixxx-harness/config.toml (or $MIXXX_HARNESS_CONFIG); every ke
     state_dir = "~/.local/state/mixxx-harness"   # backups/, host.log
     actions_log = "<state_dir>/actions.log"
     backups_kept = 20
+    live_mods = []                       # mods allowed to write their own crates while Mixxx runs
 """
 import logging
 import os
@@ -20,7 +21,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from mixxx_harness import db, mods
+from mixxx_harness import db, live, mods
 
 log = logging.getLogger("mixxx_harness")
 DEFAULT_CONFIG = "~/.config/mixxx-harness/config.toml"
@@ -33,6 +34,7 @@ class Config:
     state_dir: Path
     actions_log: Path
     backups_kept: int = 20
+    live_mods: tuple[str, ...] = ()
 
     @property
     def backup_dir(self) -> Path:
@@ -42,7 +44,7 @@ class Config:
 def load_config(path: str | None = None) -> Config:
     path = Path(os.path.expanduser(path or os.environ.get("MIXXX_HARNESS_CONFIG", DEFAULT_CONFIG)))
     raw = tomllib.loads(path.read_text()) if path.is_file() else {}
-    unknown = set(raw) - {"mixxx_db", "mixxx_cmd", "state_dir", "actions_log", "backups_kept"}
+    unknown = set(raw) - {"mixxx_db", "mixxx_cmd", "state_dir", "actions_log", "backups_kept", "live_mods"}
     if unknown:
         raise ValueError(f"{path}: unknown keys {sorted(unknown)}")
     state = Path(os.path.expanduser(raw.get("state_dir", "~/.local/state/mixxx-harness")))
@@ -52,6 +54,7 @@ def load_config(path: str | None = None) -> Config:
         state_dir=state,
         actions_log=Path(os.path.expanduser(raw.get("actions_log", str(state / "actions.log")))),
         backups_kept=int(raw.get("backups_kept", 20)),
+        live_mods=tuple(raw.get("live_mods", ())),
     )
 
 
@@ -81,13 +84,35 @@ def apply_mods(cfg: Config, when: str) -> None:  # when: "before" or "after" Mix
         log.info("%s Mixxx: %s made %d change(s)", when, name, len(changes))
 
 
+def start_live(cfg: Config):
+    """Mods you allowed (live_mods) that ask for live writes get their crates now, while
+    Mixxx is still closed, and a live() thread while it runs. Never raises."""
+    import threading
+    try:
+        installed, _ = mods.load()
+        live.ensure_crates(cfg.mixxx_db, installed, cfg.live_mods)
+        stop, threads = live.start(cfg.mixxx_db, installed, cfg.live_mods)
+        for t in threads:
+            log.info("live: started %s", t.name.removeprefix("live-"))
+        return stop, threads
+    except Exception:
+        log.exception("live mods failed to start; Mixxx starts without them")
+        return threading.Event(), []
+
+
 def launch(cfg: Config) -> int:
     if db.mixxx_running():
         log.error("Mixxx is already running; close it and launch again")
         notify("Mixxx is already open, so mod changes weren't applied. Close it and open it again.")
         return 1
     apply_mods(cfg, "before")  # backs up first whenever a mod may write
-    code = subprocess.run(cfg.mixxx_cmd).returncode
+    stop, threads = start_live(cfg)
+    try:
+        code = subprocess.run(cfg.mixxx_cmd).returncode
+    finally:
+        stop.set()
+        for t in threads:
+            t.join(timeout=10)
     log.info("Mixxx exited with %s", code)
     apply_mods(cfg, "after")
     return 0
