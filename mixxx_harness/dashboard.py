@@ -19,7 +19,10 @@ def summary(cfg, installed, warnings) -> str:
         lines.append(f"Schema version: {version} ({ok})")
     except Exception as e:  # missing or unreadable DB: show it, don't crash the window
         lines.append(f"Can't read the database: {e}")
-    lines.append(f"Mixxx running: {'yes (writes wait until it closes)' if db.mixxx_running() else 'no'}")
+    try:
+        lines.append(f"Mixxx running: {'yes (writes wait until it closes)' if db.mixxx_running() else 'no'}")
+    except Exception as e:
+        lines.append(f"Can't tell if Mixxx is running (writes are refused): {e}")
     lines.append("")
     lines.append("Mods:" if installed else "No mods installed.")
     for m in installed:

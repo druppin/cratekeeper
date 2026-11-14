@@ -6,9 +6,9 @@ installed mod's changes are applied before Mixxx opens and again after it closes
     python -m mixxx_harness dashboard   # a window with one page per mod (needs PySide6)
 
 Config: ~/.config/mixxx-harness/config.toml (or $MIXXX_HARNESS_CONFIG); every key optional:
-    mixxx_db = "~/.mixxx/mixxxdb.sqlite"
+    mixxx_db = "~/.mixxx/mixxxdb.sqlite"   # Linux; on Windows set it (location not verified yet)
     mixxx_cmd = "mixxx"                  # e.g. "mixxx --settings-path ~/mixxx-test"
-    state_dir = "~/.local/state/mixxx-harness"   # backups/, host.log
+    state_dir = "~/.local/state/mixxx-harness"   # backups/, host.log (Windows: ~/AppData/Local/mixxx-harness)
     actions_log = "<state_dir>/actions.log"
     backups_kept = 20
     live_mods = []                       # mods allowed to write their own crates while Mixxx runs
@@ -47,7 +47,8 @@ def load_config(path: str | None = None) -> Config:
     unknown = set(raw) - {"mixxx_db", "mixxx_cmd", "state_dir", "actions_log", "backups_kept", "live_mods"}
     if unknown:
         raise ValueError(f"{path}: unknown keys {sorted(unknown)}")
-    state = Path(os.path.expanduser(raw.get("state_dir", "~/.local/state/mixxx-harness")))
+    default_state = "~/AppData/Local/mixxx-harness" if os.name == "nt" else "~/.local/state/mixxx-harness"
+    state = Path(os.path.expanduser(raw.get("state_dir", default_state)))
     return Config(
         mixxx_db=Path(os.path.expanduser(raw.get("mixxx_db", "~/.mixxx/mixxxdb.sqlite"))),
         mixxx_cmd=[os.path.expanduser(a) for a in shlex.split(raw.get("mixxx_cmd", "mixxx"))],
@@ -60,6 +61,8 @@ def load_config(path: str | None = None) -> Config:
 
 def notify(message: str) -> None:
     """A desktop notification: the host runs from the app menu, with no terminal."""
+    if os.name == "nt":
+        return  # shortcut: no notifications on Windows; the log still has it. Add a toast if it's ever launched from there.
     try:
         subprocess.run(["notify-send", "-a", "mixxx-harness", "Mixxx", message], timeout=5)
     except (OSError, subprocess.SubprocessError):

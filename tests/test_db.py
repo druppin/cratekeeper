@@ -80,6 +80,17 @@ class MixxxDb(Base):
         copy = db.backup(self.db, self.tmp / "bk" / "copy.sqlite")
         self.assertEqual(db.hot_cue_counts(db.connect(copy)), {1: 4})
 
+class MixxxRunningWindows(unittest.TestCase):
+    def check(self, stdout):
+        done = mock.Mock(stdout=stdout)
+        with mock.patch.object(db.os, "name", "nt"), mock.patch.object(db.subprocess, "run", return_value=done):
+            return db.mixxx_running()
+
+    def test_tasklist(self):
+        self.assertTrue(self.check('"System","4","Services","0","148 K"\n"Mixxx.exe","9","Console","1","1 K"\n'))
+        self.assertFalse(self.check('"mixxx-harness.exe","9","Console","1","1 K"\n'))
+        self.assertFalse(self.check('INFO: No tasks are running which match the specified criteria.\n'))
+
 
 if __name__ == "__main__":
     unittest.main()

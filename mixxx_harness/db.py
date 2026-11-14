@@ -8,6 +8,7 @@ Every write runs in one transaction and refuses while a Mixxx process exists.
 import datetime
 import os
 import sqlite3
+import subprocess
 from pathlib import Path
 
 VERIFIED_SCHEMAS = {"39"}  # Mixxx 2.5.6; add a version only after checking its schema
@@ -28,7 +29,12 @@ def schema_version(con) -> str | None:
 
 
 def mixxx_running() -> bool:
-    # shortcut: Linux /proc only (the gig laptop); use psutil if this ever runs elsewhere.
+    """Fails closed: if the process list can't be read, this raises rather than say no."""
+    if os.name == "nt":
+        # Image name mixxx.exe is assumed, not yet checked on a Windows install.
+        out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True,
+                             check=True).stdout
+        return any(line.split(",")[0].strip('"').lower() == "mixxx.exe" for line in out.splitlines())
     for pid in filter(str.isdigit, os.listdir("/proc")):
         try:
             if Path(f"/proc/{pid}/comm").read_text().strip().lower() == "mixxx":
