@@ -1,0 +1,246 @@
+"""The only code that touches mixxxdb.sqlite. Schema facts come from cratesync's
+docs/findings.md (spike 1, Mixxx 2.5.6) and this repo's README; nothing here is from memory
+of Mixxx.
+
+Paths are absolute, as Mixxx stores them in track_locations.location.
+Every write runs in one transaction and refuses while a Mixxx process exists.
+"""
+import os
+import sqlite3
+from pathlib import Path
+
+VERIFIED_SCHEMAS = {"39"}  # Mixxx 2.5.6; add a version only after checking its schema
+
+
+class MixxxRunning(RuntimeError):
+    pass
+
+
+class UnverifiedSchema(RuntimeError):
+    pass
+
+
+def schema_version(con) -> str | None:
+    """Mixxx keeps it in its own settings table (README, verified 2026-11-13)."""
+    row = con.execute("SELECT value FROM settings WHERE name = 'mixxx.schema.version'").fetchone()
+    return row[0] if row else None
+
+
+def mixxx_running() -> bool:
+    # shortcut: Linux /proc only (the gig laptop); use psutil if this ever runs elsewhere.
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            if Path(f"/proc/{pid}/comm").read_text().strip().lower() == "mixxx":
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def connect(path: str | Path, write: bool = False) -> sqlite3.Connection:
+    if write and mixxx_running():
+        raise MixxxRunning("Mixxx is running; close it before changing its database")
+    if not Path(path).is_file():
+        raise FileNotFoundError(path)
+    # isolation_level=None: no implicit transactions; writes go through `with write(con):`.
+    con = sqlite3.connect(f"file:{path}?mode={'rw' if write else 'ro'}", uri=True, isolation_level=None)
+    con.row_factory = sqlite3.Row
+    if write and (version := schema_version(con)) not in VERIFIED_SCHEMAS:
+        con.close()
+        raise UnverifiedSchema(f"Mixxx schema version {version}, not verified ({sorted(VERIFIED_SCHEMAS)}); refusing to write")
+    return con
+
+
+class _Write:
+    """`with write(con):` one transaction, re-checking for Mixxx right before it starts."""
+
+    def __init__(self, con):
+        self.con = con
+
+    def __enter__(self):
+        if mixxx_running():
+            raise MixxxRunning("Mixxx is running; close it before changing its database")
+        self.con.execute("BEGIN IMMEDIATE")
+        return self.con
+
+    def __exit__(self, exc_type, *_):
+        self.con.execute("ROLLBACK" if exc_type else "COMMIT")
+
+
+write = _Write
+
+
+def backup(src: str | Path, dest: str | Path) -> Path:
+    """Consistent copy through SQLite's backup API (safe even if the DB uses a WAL)."""
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    s, d = connect(src), sqlite3.connect(dest)
+    try:
+        s.backup(d)
+    finally:
+        s.close()
+        d.close()
+    return dest
+
+
+# --- reads -------------------------------------------------------------------
+
+def track_id(con, path: str | Path) -> int | None:
+    row = con.execute(
+        """SELECT l.id FROM library l JOIN track_locations t ON t.id = l.location
+           WHERE t.location = ? AND l.mixxx_deleted = 0""", (str(path),)).fetchone()
+    return row[0] if row else None
+
+
+def track_path(con, tid: int) -> str | None:
+    row = con.execute(
+        "SELECT t.location FROM library l JOIN track_locations t ON t.id = l.location WHERE l.id = ?",
+        (tid,)).fetchone()
+    return row[0] if row else None
+
+
+def crate_members(con, crate: str) -> dict[int, str]:
+    """{library id: path} of the tracks in `crate` (empty if the crate doesn't exist)."""
+    rows = con.execute(
+        """SELECT l.id, t.location FROM crates c JOIN crate_tracks ct ON ct.crate_id = c.id
+           JOIN library l ON l.id = ct.track_id JOIN track_locations t ON t.id = l.location
+           WHERE c.name = ?""", (crate,))
+    return {r[0]: r[1] for r in rows}
+
+
+def hot_cue_counts(con) -> dict[int, int]:
+    """{library id: hot cue count} for every track in the library (hot cue = hotcue >= 0)."""
+    rows = con.execute(
+        """SELECT l.id, (SELECT count(*) FROM cues c WHERE c.track_id = l.id AND c.hotcue >= 0)
+           FROM library l WHERE l.mixxx_deleted = 0""")
+    return dict(rows.fetchall())
+
+
+def hot_cues(con, tid: int) -> list[tuple[int, float]]:
+    """[(cue id, position)] of a track's hot cues. Positions are samples across all
+    channels (findings, spike 1) and can be fractional."""
+    rows = con.execute("SELECT id, position FROM cues WHERE track_id = ? AND hotcue >= 0 ORDER BY hotcue", (tid,))
+    return [tuple(r) for r in rows]  # tuples: sqlite3.Row never equals a tuple (findings, Phase 4)
+
+
+def audio_format(con, tid: int) -> tuple[int | None, int | None]:
+    """(samplerate, channels) Mixxx has stored for the track."""
+    row = con.execute("SELECT samplerate, channels FROM library WHERE id = ?", (tid,)).fetchone()
+    return tuple(row) if row else (None, None)
+
+
+def crates_of(con, tid: int) -> list[str]:
+    return [r[0] for r in con.execute(
+        "SELECT c.name FROM crates c JOIN crate_tracks ct ON ct.crate_id = c.id WHERE ct.track_id = ?", (tid,))]
+
+
+def crates(con) -> list[tuple[int, str, bool, int]]:
+    """[(crate id, name, locked, track count)], by name."""
+    rows = con.execute("""SELECT c.id, c.name, COALESCE(c.locked, 0),
+                            (SELECT count(*) FROM crate_tracks ct WHERE ct.crate_id = c.id)
+                          FROM crates c ORDER BY c.name COLLATE NOCASE""")
+    return [(r[0], r[1], bool(r[2]), r[3]) for r in rows]
+
+
+def crate_tracks(con, crate_id: int) -> dict[int, str]:
+    """{library id: path} of the tracks in a crate, by id."""
+    rows = con.execute("""SELECT l.id, t.location FROM crate_tracks ct JOIN library l ON l.id = ct.track_id
+                          JOIN track_locations t ON t.id = l.location WHERE ct.crate_id = ?""", (crate_id,))
+    return {r[0]: r[1] for r in rows}
+
+
+def library_paths(con) -> dict[int, str]:
+    """{library id: path} of every track in the library."""
+    rows = con.execute("""SELECT l.id, t.location FROM library l JOIN track_locations t ON t.id = l.location
+                          WHERE l.mixxx_deleted = 0""")
+    return {r[0]: r[1] for r in rows}
+
+
+def rows_under(con, folder: str) -> dict[int, str]:
+    """{library id: path} of visible tracks whose file is inside `folder`."""
+    prefix = folder.rstrip("/") + "/"
+    rows = con.execute("""SELECT l.id, t.location FROM library l JOIN track_locations t ON t.id = l.location
+                          WHERE l.mixxx_deleted = 0 AND substr(t.location, 1, ?) = ?""", (len(prefix), prefix))
+    return {r[0]: r[1] for r in rows}
+
+
+def all_locations(con) -> list[tuple[int, str]]:
+    return con.execute("SELECT id, location FROM track_locations ORDER BY id").fetchall()
+
+
+# --- writes (call inside `with write(con):`) ----------------------------------
+
+def ensure_crate(con, name: str) -> int:
+    con.execute("INSERT OR IGNORE INTO crates (name) VALUES (?)", (name,))
+    return con.execute("SELECT id FROM crates WHERE name = ?", (name,)).fetchone()[0]
+
+
+def add_to_crate(con, crate: str, tid: int) -> None:
+    con.execute("INSERT OR IGNORE INTO crate_tracks (crate_id, track_id) VALUES (?, ?)",
+                (ensure_crate(con, crate), tid))
+
+
+def remove_from_crate(con, crate: str, tid: int) -> None:
+    con.execute("DELETE FROM crate_tracks WHERE track_id = ? AND crate_id = (SELECT id FROM crates WHERE name = ?)",
+                (tid, crate))
+
+
+def empty_crate(con, crate: str, tids) -> None:
+    for tid in tids:
+        remove_from_crate(con, crate, tid)
+
+
+METADATA_FIELDS = {"artist", "title", "album", "genre", "year", "comment", "composer", "grouping", "album_artist"}
+
+
+def update_metadata(con, tid: int, fields: dict) -> None:
+    bad = set(fields) - METADATA_FIELDS
+    if bad:
+        raise ValueError(f"not an editable library field: {sorted(bad)}")
+    if fields:
+        cols = ", ".join(f"{k} = ?" for k in fields)  # keys are whitelisted above
+        con.execute(f"UPDATE library SET {cols} WHERE id = ?", (*fields.values(), tid))
+
+
+def set_cue_position(con, cue_id: int, position: float) -> None:
+    con.execute("UPDATE cues SET position = ? WHERE id = ?", (position, cue_id))
+
+
+def copy_hot_cues(con, src: int, dst: int, shift: float = 0.0) -> list[tuple[int, int]]:
+    """Copy src's hot cues onto dst, moved by `shift` samples. Returns [(src cue id, new id)]."""
+    out = []
+    for cue in con.execute("SELECT id, type, position, length, hotcue, label, color FROM cues "
+                           "WHERE track_id = ? AND hotcue >= 0", (src,)).fetchall():
+        cur = con.execute("INSERT INTO cues (track_id, type, position, length, hotcue, label, color) "
+                          "VALUES (?, ?, ?, ?, ?, ?, ?)", (dst, cue[1], cue[2] + shift, *cue[3:]))
+        out.append((cue[0], cur.lastrowid))
+    return out
+
+
+def move_track(con, tid: int, new_path: str) -> None:
+    """Point one track's location at a new file, the way relocate() moved the library
+    (findings, Phase 3): the library row, its cues and crates stay."""
+    con.execute("UPDATE track_locations SET location = ?, filename = ?, directory = ? "
+                "WHERE id = (SELECT location FROM library WHERE id = ?)",
+                (new_path, os.path.basename(new_path), os.path.dirname(new_path), tid))
+    con.execute("DELETE FROM LibraryHashes WHERE directory_path = ?", (os.path.dirname(new_path),))
+
+
+def remove_track(con, tid: int) -> None:
+    """Hide the track from the library and drop it from every crate. Cues stay in the DB.
+    shortcut: mixxx_deleted = 1 isn't verified in findings yet; check on the test profile
+    before Phase 6 relies on it."""
+    con.execute("DELETE FROM crate_tracks WHERE track_id = ?", (tid,))
+    con.execute("UPDATE library SET mixxx_deleted = 1 WHERE id = ?", (tid,))
+
+
+def relocate(con, moves: dict[int, str], old_root: str, new_root: str) -> None:
+    """Point track_locations rows at new absolute paths ({location id: new path}) and swap
+    the library folder old_root -> new_root. Library ids, crates and cues are untouched."""
+    for loc_id, new in moves.items():
+        con.execute("UPDATE track_locations SET location = ?, filename = ?, directory = ? WHERE id = ?",
+                    (new, os.path.basename(new), os.path.dirname(new), loc_id))
+    con.execute("UPDATE directories SET directory = ? WHERE directory = ?", (new_root, old_root))
+    # Folder hashes for the old root are stale; dropping them makes the next rescan look again.
+    con.execute("DELETE FROM LibraryHashes WHERE directory_path = ? OR directory_path LIKE ?",
+                (old_root, old_root.rstrip("/") + "/%"))

@@ -1,0 +1,16 @@
+[project]
+name = "mixxx-harness"
+version = "0.1.0"
+description = "The one way into Mixxx's mixxxdb.sqlite: writes only while Mixxx is closed, verified schema, backups"
+requires-python = ">=3.11"
+dependencies = []
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["mixxx_harness"]
+
+[tool.setuptools.package-data]
+mixxx_harness = ["*.sql"]
