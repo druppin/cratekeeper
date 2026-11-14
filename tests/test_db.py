@@ -28,8 +28,10 @@ class MixxxDb(Base):
             db.add_to_crate(con, "Gig", 1)
             db.add_to_crate(con, "Gig", 1)  # idempotent
             db.update_metadata(con, 1, {"genre": "dnb, darkstep"})
+            db.set_bpm_lock(con, 2)
         self.assertEqual(db.crate_members(con, "Gig"), {1: a})
         self.assertEqual(con.execute("SELECT genre FROM library WHERE id = 1").fetchone()[0], "dnb, darkstep")
+        self.assertEqual([tuple(r) for r in con.execute("SELECT id, bpm_lock FROM library ORDER BY id")], [(1, 0), (2, 1)])
         with self.assertRaises(ValueError):
             with db.write(con):
                 db.update_metadata(con, 1, {"location": 9})

@@ -225,6 +225,13 @@ def set_cue_position(con, cue_id: int, position: float) -> None:
     con.execute("UPDATE cues SET position = ? WHERE id = ?", (position, cue_id))
 
 
+def set_bpm_lock(con, tid: int, locked: bool = True) -> None:
+    """Mixxx's BPM lock: 1 is what its lock button writes (cratesync findings, 2026-11-14).
+    Beat analysis skips a locked track, so a re-analysis redraws the waveform and ReplayGain
+    but keeps the grid."""
+    con.execute("UPDATE library SET bpm_lock = ? WHERE id = ?", (int(locked), tid))
+
+
 def copy_hot_cues(con, src: int, dst: int, shift: float = 0.0) -> list[tuple[int, int]]:
     """Copy src's hot cues onto dst, moved by `shift` samples. Returns [(src cue id, new id)]."""
     out = []
