@@ -56,13 +56,14 @@ class Sessions(unittest.TestCase):
                 ctx.add_to_crate("Gig", 1)
                 seen.append(list(db.crate_members(ctx.con, "Gig")))  # read inside the transaction
                 ctx.update_metadata(1, {"genre": "dnb"})
+                ctx.set_bpm_lock(2)
             with ctx.write():
                 ctx.remove_from_crate("Gig", 1, why="not marked yet")
                 ctx.add_to_crate("Gig", 2)
 
         done, warnings = self.run_mods([SessionMod("cs", CRATESYNC_LIKE, body)])
         self.assertEqual((warnings, seen, self.members("Gig")), ([], [[1]], [2]))
-        self.assertEqual(len(done["cs"]), 4)
+        self.assertEqual(len(done["cs"]), 5)
         self.assertIn("cs: track 1: remove from crate 'Gig' (not marked yet)", self.log.read_text())
         self.assertEqual(len(list((self.tmp / "bk").iterdir())), 1)
 
@@ -91,6 +92,7 @@ class Sessions(unittest.TestCase):
             (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.move_track(1, "/x.mp3")),
             (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.copy_hot_cues(1, 2)),
             (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.set_cue_position(1, 0.0)),
+            (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.set_bpm_lock(1)),
             (CRATESYNC_LIKE, lambda ctx: ctx.update_metadata(1, {"title": "x"})),  # field not claimed
         ]
         for i, (owns, write) in enumerate(cases):

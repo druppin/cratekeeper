@@ -208,6 +208,10 @@ class Session:
     def set_cue_position(self, cue_id: int, position: float) -> None:
         self._do(f"cue {cue_id}: move to {position}", self._mod.owns.tracks, db.set_cue_position, cue_id, position)
 
+    def set_bpm_lock(self, tid: int, locked: bool = True) -> None:
+        self._do(f"track {tid}: BPM {'locked' if locked else 'unlocked'}", self._mod.owns.tracks,
+                 db.set_bpm_lock, tid, locked)
+
 
 def run(db_path: str | Path, mods: list, backup_dir: str | Path, actions_log: str | Path,
         dry_run: bool = True, when: str = "before", keep: int = 20) -> tuple[dict[str, list[str]], list[str]]:
