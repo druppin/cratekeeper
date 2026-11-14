@@ -84,7 +84,11 @@ transaction, and logs removals to `actions.log`. Change kinds: `add_to_crate`,
 
 `Owns(new_cues=True)` (one mod at most, 2026-11-14: mixxx-cue-guess) lets a session mod add hot
 cues to a track that has none (`ctx.add_hot_cues`, refused if the track has any) and set any
-hot cue's color and label (`ctx.set_cue_look`), never a position. Positions, moving and
+hot cue's color and label (`ctx.set_cue_look`), never a position. It may also set an intro
+end or outro start where none is set (`ctx.set_intro_end`, `ctx.set_outro_start`); one you set is
+refused. Intro and outro rows, worked out from the library (2026-11-14): intro type 6, start
+`position`, end `position + length` (length 0 = no end); outro type 7, `position` -1 with the end
+in `length` when no start is set, else start `position`, end `position + length`. Positions, moving and
 copying cues stay with `tracks=True`. Hot cues it writes are type 1 and length 0, like every
 hot cue in the library (cratesync findings, spike 1); cratesync's cue check has inserted
 cue rows this way since Phase 6.

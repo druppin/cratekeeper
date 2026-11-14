@@ -93,11 +93,40 @@ class Sessions(unittest.TestCase):
             self.assertIn("not something other owns", warnings[0])
         self.assertEqual(self.digest(), before)
 
+    def test_intro_end_and_outro_start_only_where_unset(self):
+        con = sqlite3.connect(self.db)
+        con.execute("INSERT INTO cues (track_id, type, position, length, hotcue) VALUES (2, 6, 500, 0, -1)")  # no end
+        con.execute("INSERT INTO cues (track_id, type, position, length, hotcue) VALUES (2, 7, -1, 90000, -1)")  # no start
+        con.execute("INSERT INTO cues (track_id, type, position, length, hotcue) VALUES (1, 6, 500, 700, -1)")  # yours
+        con.execute("INSERT INTO cues (track_id, type, position, length, hotcue) VALUES (1, 7, 60000, 30000, -1)")
+        con.commit()
+        con.close()
+        guesser = Owns(new_cues=True)
+
+        def body(ctx):
+            with ctx.write():
+                ctx.set_intro_end(2, 8000.0)
+                ctx.set_outro_start(2, 70000.0)
+
+        _, warnings = self.run_mods([SessionMod("cg", guesser, body)])
+        self.assertEqual(warnings, [])
+        q = "SELECT type, position, length FROM cues WHERE track_id = ? AND type IN (6, 7) ORDER BY type"
+        self.assertEqual([tuple(r) for r in db.connect(self.db).execute(q, (2,))], [(6, 500, 7500), (7, 70000, 20000)])
+        for call in (lambda ctx: ctx.set_intro_end(1, 9000.0), lambda ctx: ctx.set_outro_start(1, 65000.0),
+                     lambda ctx: ctx.set_intro_end(2, 9000.0), lambda ctx: ctx.set_outro_start(2, 1.0)):
+            def again(ctx, call=call):
+                with ctx.write():
+                    call(ctx)
+            before = self.digest()
+            _, warnings = self.run_mods([SessionMod("cg", guesser, again)])
+            self.assertIn("already has", warnings[0])
+            self.assertEqual(self.digest(), before)
+
     def test_only_one_mod_may_add_cues(self):
         a, b = (SessionMod(n, Owns(new_cues=True), lambda ctx: None) for n in "ab")
         _, warnings = mods.vet([a, b])
         self.assertEqual(len(warnings), 2)
-        self.assertIn("new hot cues and cue colors is also claimed", warnings[0])
+        self.assertIn("new hot cues, intro/outro and cue colors is also claimed", warnings[0])
 
     def test_writing_around_the_guard_is_refused_by_sqlite(self):
         def body(ctx):

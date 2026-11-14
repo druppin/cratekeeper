@@ -29,7 +29,7 @@ def summary(cfg, installed, warnings) -> str:
         owns = [f"crates {sorted(m.owns.crates)}"] if m.owns.crates else []
         owns += [f"fields {sorted(m.owns.fields)}"] if m.owns.fields else []
         owns += ["track hiding"] if m.owns.tracks else []
-        owns += ["new hot cues and cue colors"] if m.owns.new_cues else []
+        owns += ["new hot cues, intro/outro and cue colors"] if m.owns.new_cues else []
         lines.append(f"  {m.name} {m.version}: owns {', '.join(owns) or 'nothing'}")
     lines += [""] + [f"Warning: {w}" for w in warnings] if warnings else []
     return "\n".join(lines)

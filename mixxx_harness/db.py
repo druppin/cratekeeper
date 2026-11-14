@@ -239,6 +239,35 @@ def add_hot_cues(con, tid: int, cues: list[tuple[float, int, str]]) -> list[int]
             for h, (pos, color, label) in enumerate(cues)]
 
 
+def set_intro_end(con, tid: int, end: float) -> None:
+    """Give the track's intro (type 6) an end, only if it has none. Layout, from the library
+    (2026-11-14, Mixxx 2.5.6): start at `position`, end at `position + length`, length 0 = no end."""
+    row = con.execute("SELECT id, position, length FROM cues WHERE track_id = ? AND type = 6", (tid,)).fetchall()
+    if len(row) != 1:
+        raise ValueError(f"track {tid} has {len(row)} intro rows, not 1 (not analysed in Mixxx?)")
+    cid, start, length = row[0]
+    if length > 0:
+        raise ValueError(f"track {tid}'s intro already has an end")
+    if not 0 <= start < end:
+        raise ValueError(f"track {tid}: intro end {end} isn't after its start {start}")
+    con.execute("UPDATE cues SET length = ? WHERE id = ?", (end - start, cid))
+
+
+def set_outro_start(con, tid: int, start: float) -> None:
+    """Give the track's outro (type 7) a start, only if it has none; its end stays. Layout, from the
+    library (2026-11-14, Mixxx 2.5.6): no start = `position` -1 with the end in `length`; else
+    start `position`, end `position + length`."""
+    row = con.execute("SELECT id, position, length FROM cues WHERE track_id = ? AND type = 7", (tid,)).fetchall()
+    if len(row) != 1:
+        raise ValueError(f"track {tid} has {len(row)} outro rows, not 1 (not analysed in Mixxx?)")
+    cid, position, end = row[0]
+    if position != -1:
+        raise ValueError(f"track {tid}'s outro already has a start")
+    if not 0 <= start < end:
+        raise ValueError(f"track {tid}: outro start {start} isn't before its end {end}")
+    con.execute("UPDATE cues SET position = ?, length = ? WHERE id = ?", (start, end - start, cid))
+
+
 def set_cue_look(con, cue_id: int, color: int, label: str) -> None:
     """A cue's color (0xRRGGBB) and label; never its position."""
     con.execute("UPDATE cues SET color = ?, label = ? WHERE id = ?", (color, label, cue_id))
