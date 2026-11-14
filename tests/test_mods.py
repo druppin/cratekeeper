@@ -28,7 +28,7 @@ class Mods(unittest.TestCase):
         self.log = self.tmp / "actions.log"
 
     def run_mods(self, ms, dry_run=False):
-        return mods.run(self.db, ms, self.tmp / "bk", self.log, dry_run=dry_run)
+        return mods.run(self.db, ms, self.tmp / "bk", self.log, dry_run=dry_run)[0]
 
     def digest(self):
         return hashlib.sha256(self.db.read_bytes()).hexdigest()
@@ -62,16 +62,32 @@ class Mods(unittest.TestCase):
                 self.run_mods([ok, FakeMod("bad", Owns(crates=frozenset({"B2"})), [bad])])
             self.assertEqual(self.digest(), before)  # not even the well-behaved mod wrote
 
-    def test_two_mods_cannot_own_the_same_thing(self):
+    def test_conflicting_mods_are_skipped_and_the_rest_run(self):
         for a, b in ((Owns(crates=frozenset({"X"})), Owns(crates=frozenset({"X"}))),
                      (Owns(fields=frozenset({"genre"})), Owns(fields=frozenset({"genre"}))),
                      (Owns(tracks=True), Owns(tracks=True))):
-            with self.assertRaises(Refused):
-                mods.check_owners([FakeMod("a", a, []), FakeMod("b", b, [])])
-        with self.assertRaises(Refused):
-            mods.check_owners([FakeMod("a", Owns(), []), FakeMod("a", Owns(), [])])  # same name
-        with self.assertRaises(Refused):
-            mods.check_owners([FakeMod("a", Owns(fields=frozenset({"location"})), [])])  # not editable
+            other = FakeMod("other", Owns(crates=frozenset({"Mine"})), [])
+            ok, warnings = mods.vet([FakeMod("a", a, []), FakeMod("b", b, []), other])
+            self.assertEqual(ok, [other])
+            self.assertEqual(len(warnings), 2)
+            self.assertTrue(warnings[0].startswith("skipped a:") and "also claimed by b" in warnings[0])
+        ok, warnings = mods.vet([FakeMod("a", Owns(), []), FakeMod("a", Owns(), [])])  # same name
+        self.assertEqual((ok, len(warnings)), ([], 1))
+        ok, warnings = mods.vet([FakeMod("a", Owns(fields=frozenset({"location"})), [])])  # not editable
+        self.assertEqual(ok, [])
+        self.assertIn("aren't editable", warnings[0])
+
+    def test_run_applies_the_mods_outside_a_conflict(self):
+        x = Owns(crates=frozenset({"X"}))
+        good = FakeMod("good", Owns(crates=frozenset({"Next"})), [Change("add_to_crate", 1, crate="Next")])
+        planned, warnings = mods.run(self.db, [FakeMod("a", x, [Change("add_to_crate", 2, crate="X")]),
+                                              FakeMod("b", x, [Change("add_to_crate", 2, crate="X")]), good],
+                                     self.tmp / "bk", self.log, dry_run=False)
+        self.assertEqual(list(planned), ["good"])
+        self.assertEqual(len(warnings), 2)
+        con = db.connect(self.db)
+        self.assertEqual(list(db.crate_members(con, "Next")), [1])
+        self.assertEqual(db.crate_members(con, "X"), {})
 
     def test_each_mod_is_all_or_nothing(self):
         first = FakeMod("first", Owns(crates=frozenset({"A"})), [Change("add_to_crate", 1, crate="A")])
@@ -98,7 +114,7 @@ class Mods(unittest.TestCase):
         m = FakeMod("s", Owns(), [])
         ep = mock.Mock(load=mock.Mock(return_value=m))
         with mock.patch.object(mods, "entry_points", return_value=[ep]) as eps:
-            self.assertEqual(mods.load(), [m])
+            self.assertEqual(mods.load(), ([m], []))
         eps.assert_called_once_with(group="mixxx_harness.mods")
 
 

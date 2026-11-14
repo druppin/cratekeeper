@@ -8,7 +8,8 @@ published by a pip package as an entry point in the "mixxx_harness.mods" group:
 
 The harness gives plan() a read-only connection, checks every change against what the mod
 owns, and only then writes: backup first, one transaction per mod, destructive changes
-logged. Two mods may not own the same crate, field, or track hiding ("one writer per thing").
+logged. Two mods may not own the same crate, field, or track hiding ("one writer per thing"):
+both are skipped with a warning, and every other mod still runs.
 """
 import datetime
 from contextlib import closing
@@ -51,25 +52,30 @@ class Refused(ValueError):
     pass
 
 
-def load() -> list[Mod]:
-    """Every installed mod, refused as a set if two of them claim the same thing."""
-    mods = [ep.load() for ep in entry_points(group=GROUP)]
-    check_owners(mods)
-    return mods
+def load() -> tuple[list[Mod], list[str]]:
+    """Every installed mod that may run, and a warning for each one skipped."""
+    return vet([ep.load() for ep in entry_points(group=GROUP)])
 
 
-def check_owners(mods: list[Mod]) -> None:
-    seen: dict[str, str] = {}
+def vet(mods: list[Mod]) -> tuple[list[Mod], list[str]]:
+    """Skip every mod in a conflict (both sides: neither is "first"), or claiming fields that
+    can't be edited. The rest run."""
+    owners: dict[str, list[str]] = {}
     for m in mods:
         claims = [f"the name {m.name!r}"] + [f"crate {c!r}" for c in m.owns.crates] + \
                  [f"field {f!r}" for f in m.owns.fields] + (["track hiding"] if m.owns.tracks else [])
         for claim in claims:
-            if claim in seen:
-                raise Refused(f"{m.name} and {seen[claim]} both claim {claim}")
-            seen[claim] = m.name
+            owners.setdefault(claim, []).append(m.name)
+    why: dict[str, list[str]] = {}
+    for claim, names in owners.items():
+        for n in set(names) if len(names) > 1 else ():
+            others = ", ".join(sorted(set(names) - {n})) or "another mod with the same name"
+            why.setdefault(n, []).append(f"{claim} is also claimed by {others}")
+    for m in mods:
         bad = m.owns.fields - db.METADATA_FIELDS
         if bad:
-            raise Refused(f"{m.name} claims fields that aren't editable: {sorted(bad)}")
+            why.setdefault(m.name, []).append(f"claims fields that aren't editable: {sorted(bad)}")
+    return [m for m in mods if m.name not in why], [f"skipped {n}: {'; '.join(r)}" for n, r in sorted(why.items())]
 
 
 def check(mod: Mod, changes: list[Change]) -> None:
@@ -91,16 +97,17 @@ def describe(ch: Change) -> str:
 
 
 def run(db_path: str | Path, mods: list[Mod], backup_dir: str | Path, actions_log: str | Path,
-        dry_run: bool = True) -> dict[str, list[Change]]:
-    """Plan every mod, refuse the lot if any change is outside its mod's claim, then (unless
-    dry_run) back up and apply, one transaction per mod. Returns {mod name: changes}."""
-    check_owners(mods)
+        dry_run: bool = True) -> tuple[dict[str, list[Change]], list[str]]:
+    """Plan every mod that passes vet(), refuse the lot if any change is outside its mod's
+    claim, then (unless dry_run) back up and apply, one transaction per mod.
+    Returns ({mod name: changes}, warnings about skipped mods)."""
+    mods, warnings = vet(mods)
     with closing(db.connect(db_path)) as con:
         planned = {m.name: list(m.plan(con)) for m in mods}
     for m in mods:
         check(m, planned[m.name])
     if dry_run or not any(planned.values()):
-        return planned
+        return planned, warnings
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     db.backup(db_path, Path(backup_dir) / f"mixxxdb-{stamp}-before-mods.sqlite")
     with closing(db.connect(db_path, write=True)) as con:
@@ -112,7 +119,7 @@ def run(db_path: str | Path, mods: list[Mod], backup_dir: str | Path, actions_lo
                 for ch in planned[m.name]:
                     if ch.kind in DESTRUCTIVE:
                         log.write(f"{datetime.datetime.now().isoformat(timespec='seconds')} {m.name}: {describe(ch)}\n")
-    return planned
+    return planned, warnings
 
 
 def _apply(con, ch: Change) -> None:

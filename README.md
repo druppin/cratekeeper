@@ -27,7 +27,8 @@ Nothing goes in the core that isn't one of these. "Today" says where cratesync d
 6. **Queued changes are applied when Mixxx closes.** Today: cratesync's `laptop/launcher/run.py`; moves here at step 4, when the launcher becomes the host.
 7. **Each mod declares what it owns** (crates, fields, track hiding), and the core refuses
    its writes outside that: "one writer per thing", enforced. Done: `mods.Owns`,
-   `mods.check_owners()`, `mods.check()`.
+   `mods.vet()` (a conflict skips the mods
+   involved, with a warning; the rest run), `mods.check()`.
 
 Also kept from cratesync's rules: every write is one transaction (all or nothing), and tests
 use a fixture copy, never the real `mixxxdb.sqlite`.
@@ -56,10 +57,10 @@ class SuggestNext:
 mod = SuggestNext()
 ```
 
-`mods.run(db_path, mods.load(), backup_dir, actions_log, dry_run=True)` plans every mod and
-returns the changes without writing; `dry_run=False` applies them. Before anything is written,
-the harness refuses the whole run if two mods claim the same crate, field or track hiding, or
-if any change is outside its mod's claim. Then it takes a backup, applies each mod in one
+`mods.run(db_path, mods.load()[0], backup_dir, actions_log, dry_run=True)` plans every mod and
+returns the changes (and warnings) without writing; `dry_run=False` applies them. Before anything is written,
+the harness skips any mods that claim the same crate, field or track hiding (with a warning;
+the rest run), and refuses the whole run if any change is outside its mod's claim. Then it takes a backup, applies each mod in one
 transaction, and logs removals to `actions.log`. Change kinds: `add_to_crate`,
 `remove_from_crate`, `update_metadata`, `remove_track`.
 
