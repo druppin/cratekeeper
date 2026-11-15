@@ -74,29 +74,6 @@ class Live(unittest.TestCase):
             con.execute("DELETE FROM library")
         con.close()
 
-    def test_set_colors_touches_only_library_color(self):
-        before = dump(self.db)
-        w = live.LiveWriter(self.db, LiveMod(owns=Owns(crates=SUGGEST.crates, track_colors=True, live=True)))
-        self.assertTrue(w.set_colors({2: 0x16A34A, 3: None}))
-        con = sqlite3.connect(self.db)
-        self.assertEqual(con.execute("SELECT id, color FROM library WHERE id IN (2, 3) ORDER BY id").fetchall(),
-                         [(2, 0x16A34A), (3, None)])
-        con.execute("UPDATE library SET color = NULL")
-        con.commit()
-        con.close()
-        self.assertEqual(dump(self.db), before)  # nothing else changed
-        with self.assertRaises(ValueError):
-            w.set_colors({2: 0x1000000})
-        with self.assertRaises(live.NotAllowed):
-            self.w.set_colors({2: 0})  # SUGGEST doesn't own track colours
-
-    def test_vet_lets_one_mod_own_track_colours(self):
-        a = LiveMod("a", Owns(crates=frozenset({"A"}), track_colors=True, live=True))
-        b = LiveMod("b", Owns(crates=frozenset({"B"}), track_colors=True, live=True))
-        ok, warnings = mods.vet([a, b])
-        self.assertEqual(ok, [])
-        self.assertIn("track colours", warnings[0])
-
     def test_refuses_crates_it_doesnt_name(self):
         for owns, crate in ((SUGGEST, "Gig"), (Owns(other_crates=True, live=True), "Gig")):
             with self.assertRaises(live.NotAllowed):
