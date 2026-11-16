@@ -22,9 +22,12 @@ two Mixxx instances on one library. The dashboard's Harness tab shows a running 
 step, a busy bar and its latest log line. Mixxx doesn't report when its window is up, so
 "Opening Mixxx" counts as done after 60 s.
 
-Menu entries (Linux): `desktop/mixxx-harness-dashboard.svg` is the dashboard's icon; install
-it as `~/.local/share/icons/hicolor/scalable/apps/mixxx-harness-dashboard.svg` and point a
-`mixxx-harness-dashboard.desktop` entry's `Exec` at `python -m mixxx_harness dashboard`.
+Menu entries (Linux): `desktop/mixxx-harness-dashboard.svg` is the dashboard's icon. Copy it
+somewhere stable and give a `mixxx-harness-dashboard.desktop` entry its full path
+(`Icon=/home/you/.local/share/icons/hicolor/scalable/apps/mixxx-harness-dashboard.svg`) and an
+`Exec` of `python -m mixxx_harness dashboard`. A bare `Icon=mixxx-harness-dashboard` shows Mixxx's
+icon until you log in again if the icon folder is new: KDE scans icon folders only at login, and
+a name it can't find falls back by dropping its last `-part`, to `mixxx`.
 
 Windows: written for, never run there. The process name (`mixxx.exe`), database location,
 launch lock and notifications are unverified.

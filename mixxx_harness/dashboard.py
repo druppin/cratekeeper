@@ -77,6 +77,7 @@ class Dashboard(QTabWidget):
         home = QWidget()
         label = QLabel(summary(cfg, installed, warnings))
         label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        label.setWordWrap(True)  # a long "owns" line wraps instead of widening the window
         layout = QVBoxLayout(home)
         layout.addWidget(label)
         layout.addWidget(LaunchProgress(cfg.state_dir / "launch.json"))
