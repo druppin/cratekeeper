@@ -3,7 +3,8 @@
 A small core that owns all access to Mixxx's `mixxxdb.sqlite` and decides when writes happen.
 Everything else plugs in as a mod: cratesync first, later the set builder and
 [mixxx-suggest-next](https://github.com/druppin/mixxx-suggest-next). Plan: cratesync's
-`docs/restructure.md`. Status (2026-11-13): steps 2-5 and 8 done. `mixxx_harness.db` (the only way into the database),
+`docs/restructure.md`. Status (2026-11-16, v0.1.0): steps 2-5 and 8 done; the mod interface
+may still change while the set builder becomes mod #2 (step 6). `mixxx_harness.db` (the only way into the database),
 `mixxx_harness.mods` (the mod interface), `mixxx_harness.host` (launch, plan, dashboard) and
 `mixxx_harness.testing` (throwaway test databases). Tests: `uv run python -m unittest discover tests`.
 
@@ -14,6 +15,19 @@ python -m mixxx_harness launch      # back up, apply mods, start Mixxx, apply ag
 python -m mixxx_harness plan        # dry run: print what each mod would change
 python -m mixxx_harness dashboard   # one tab per mod page (needs the gui extra: PySide6)
 ```
+
+Launching is locked: while one launch runs (mods before, Mixxx, mods after), a second one
+is refused with a notification saying what the first is doing, so a double click can't put
+two Mixxx instances on one library. The dashboard's Harness tab shows a running launch's
+step, a busy bar and its latest log line. Mixxx doesn't report when its window is up, so
+"Opening Mixxx" counts as done after 60 s.
+
+Menu entries (Linux): `desktop/mixxx-harness-dashboard.svg` is the dashboard's icon; install
+it as `~/.local/share/icons/hicolor/scalable/apps/mixxx-harness-dashboard.svg` and point a
+`mixxx-harness-dashboard.desktop` entry's `Exec` at `python -m mixxx_harness dashboard`.
+
+Windows: written for, never run there. The process name (`mixxx.exe`), database location,
+launch lock and notifications are unverified.
 
 Config is optional: `~/.config/mixxx-harness/config.toml` (or `$MIXXX_HARNESS_CONFIG`), with
 `mixxx_db`, `mixxx_cmd`, `state_dir`, `actions_log`, `backups_kept`, `live_mods` (off: `[]`); defaults are in
@@ -102,8 +116,14 @@ runs it in a thread while Mixxx runs. It loops until `stop.is_set()`, calling
 moment. You allow it with `live_mods = ["suggest-next"]` in the config. Mixxx shows the new
 tracks after you click another crate and back.
 
-Not covered yet: a mod that reads and writes in a sequence (cratesync's cue check copies cues
-and moves a track to a new file). Step 5 decides that.
+A mod whose work is a sequence (read, decide, write, read again: cratesync's cue check) is a
+session mod: instead of `plan(con)` it has `session(ctx)` (`mods.Session`). It reads through
+`ctx.con` and writes inside `with ctx.write():` (one transaction each) through `ctx`'s methods,
+each checked against what the mod owns: crate membership (`add_to_crate`, `remove_from_crate`,
+`empty_crate`), `update_metadata`, `remove_track`, `move_track`, `swap_locations`, cues
+(`copy_hot_cues`, `set_cue_position`, `add_hot_cues`, `set_intro_end`, `set_outro_start`,
+`set_cue_look`) and `set_bpm_lock`. Plan mods run first, then session mods. To test one, use
+`mixxx_harness.testing.session()`: a real guarded `Session` on a throwaway database.
 
 ## Verified facts
 
@@ -111,5 +131,12 @@ and moves a track to a new file). Step 5 decides that.
   table `settings`, rows `mixxx.schema.version = 39`,
   `mixxx.schema.min_compatible_version = 3`, `mixxx.schema.last_used_version = 39`.
   `PRAGMA user_version` is 0, so Mixxx doesn't use it.
+- **Hiding a track** (2026-11-16, Mixxx 2.5.6 source: `TrackDAO::hideTracks`,
+  `LibraryScanner::addNewTrack`, `PlaylistTableModel`, `CrateTableModel`): Mixxx's own Hide is
+  `UPDATE library SET mixxx_deleted=1`, which is what `remove_track` does. A library rescan
+  doesn't un-hide (the scanner adds with `unremove=false`); only adding the file again by hand
+  does. Mixxx drops hidden tracks from a playlist when it opens that playlist. One difference
+  on purpose: Mixxx keeps a hidden track's crate membership (it returns on unhide);
+  `remove_track` deletes it, and logs that as destructive.
 - Everything else about Mixxx: cratesync's `docs/findings.md` and mixxx-suggest-next's
   `docs/findings.md`.

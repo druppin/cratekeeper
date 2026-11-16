@@ -312,8 +312,7 @@ def swap_locations(con, a: int, b: int) -> None:
 
 def remove_track(con, tid: int) -> None:
     """Hide the track from the library and drop it from every crate. Cues stay in the DB.
-    shortcut: mixxx_deleted = 1 isn't verified in findings yet; check on the test profile
-    before Phase 6 relies on it."""
+    Same as Mixxx's own Hide (README, Verified facts), except Mixxx keeps crate membership."""
     con.execute("DELETE FROM crate_tracks WHERE track_id = ?", (tid,))
     con.execute("UPDATE library SET mixxx_deleted = 1 WHERE id = ?", (tid,))
 
