@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 (2026-11-19)
+
+- Sessions of the mod that owns tracks can set a cue's length (`set_cue_length`: intro, outro,
+  loops) and replace a track's beatgrid (`set_beats`). `db.beat_frames` reads a grid's beat
+  positions (frames); `db.map_beat_frames` rewrites them and keeps every other byte. Needed to
+  repair grids and cues that slid when a 48 kHz file was replaced by a 44.1 kHz one (Mixxx keeps
+  positions as sample and frame counts).
+
 ## 0.1.0 (2026-11-16)
 
 First tagged version, so cratesync can pin a release instead of following `main`.

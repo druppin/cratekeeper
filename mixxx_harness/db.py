@@ -228,6 +228,96 @@ def set_cue_position(con, cue_id: int, position: float) -> None:
     con.execute("UPDATE cues SET position = ? WHERE id = ?", (position, cue_id))
 
 
+def set_cue_length(con, cue_id: int, length: float) -> None:
+    """A cue's length, in samples across all channels like its position (intro, outro, loop)."""
+    con.execute("UPDATE cues SET length = ? WHERE id = ?", (length, cue_id))
+
+
+# --- the beatgrid: library.beats, a protobuf (Mixxx's beats.proto) -----------------------------
+# Seen in the library (cratesync findings, 2026-11-19, Mixxx 2.5.6): BeatGrid-2.0 is field 1 the
+# BPM message and field 2 the first Beat; BeatMap-1.0 is field 1 repeated, one Beat each. A Beat's
+# field 1 is its position in frames (int32). Every other byte is kept as it is.
+_BEAT_FIELD = {"BeatGrid-2.0": 2, "BeatMap-1.0": 1}
+
+
+def _varint(buf: bytes, i: int) -> tuple[int, int]:
+    val = shift = 0
+    while True:
+        b = buf[i]
+        i += 1
+        val |= (b & 0x7F) << shift
+        shift += 7
+        if not b & 0x80:
+            return val, i
+
+
+def _enc_varint(val: int) -> bytes:
+    val &= (1 << 64) - 1  # a negative int32 is a 10-byte varint
+    out = bytearray()
+    while True:
+        b, val = val & 0x7F, val >> 7
+        out.append(b | (0x80 if val else 0))
+        if not val:
+            return bytes(out)
+
+
+def _pieces(buf: bytes):
+    """(field number, wire type, value, the field's raw bytes) of a protobuf message."""
+    i = 0
+    while i < len(buf):
+        start = i
+        key, i = _varint(buf, i)
+        num, wire = key >> 3, key & 7
+        if wire == 0:
+            val, i = _varint(buf, i)
+        elif wire == 1:
+            val, i = buf[i:i + 8], i + 8
+        elif wire == 2:
+            n, i = _varint(buf, i)
+            val, i = buf[i:i + n], i + n
+        elif wire == 5:
+            val, i = buf[i:i + 4], i + 4
+        else:
+            raise ValueError(f"protobuf wire type {wire}")
+        yield num, wire, val, buf[start:i]
+
+
+def _signed(v: int) -> int:
+    return v - (1 << 64) if v >= 1 << 63 else v
+
+
+def beat_frames(beats: bytes | None, version: str | None) -> list[int]:
+    """The grid's beat positions in frames: the first beat of a BeatGrid, every beat of a BeatMap."""
+    field = _BEAT_FIELD.get(version or "")
+    if not beats or field is None:
+        return []
+    return [_signed(v) for num, wire, msg, _ in _pieces(beats) if num == field and wire == 2
+            for n, w, v, _ in _pieces(msg) if n == 1 and w == 0]
+
+
+def map_beat_frames(beats: bytes, version: str, fn) -> bytes:
+    """The same grid with every beat position (frames) replaced by round(fn(frames))."""
+    field = _BEAT_FIELD.get(version)
+    if field is None:
+        raise ValueError(f"unknown beats version {version!r}")
+    out = bytearray()
+    for num, wire, msg, raw in _pieces(beats):
+        if num != field or wire != 2:
+            out += raw
+            continue
+        beat = bytearray()
+        for n, w, v, r in _pieces(msg):
+            beat += _enc_varint(1 << 3) + _enc_varint(round(fn(_signed(v)))) if n == 1 and w == 0 else r
+        out += _enc_varint(num << 3 | 2) + _enc_varint(len(beat)) + beat
+    return bytes(out)
+
+
+def set_beats(con, tid: int, beats: bytes) -> None:
+    """Replace the track's grid blob, same beats_version. Keep its BPM locked (set_bpm_lock), or a
+    beat analysis may replace the grid."""
+    con.execute("UPDATE library SET beats = ? WHERE id = ?", (beats, tid))
+
+
 def add_hot_cues(con, tid: int, cues: list[tuple[float, int, str]]) -> list[int]:
     """Set hot cues 0, 1, ... on a track that has none: (position, color, label) each, positions
     in samples across all channels. Type 1 and length 0, like every hot cue Mixxx wrote in the

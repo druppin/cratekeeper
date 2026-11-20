@@ -109,3 +109,41 @@ class MixxxRunningWindows(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# Loge21 - Around You's grid in the library (2026-11-19): BPM 123.0, first beat at frame 32207.
+GRID = bytes.fromhex("0a09090000000000c05e40120408cffb01")
+
+
+class Beats(Base):
+    def test_reads_the_first_beat_of_a_real_grid(self):
+        self.assertEqual(db.beat_frames(GRID, "BeatGrid-2.0"), [32207])
+        self.assertEqual(db.beat_frames(GRID, "something else"), [])
+
+    def test_an_unchanged_map_gives_the_same_bytes(self):
+        self.assertEqual(db.map_beat_frames(GRID, "BeatGrid-2.0", lambda f: f), GRID)
+
+    def test_moves_the_first_beat_and_keeps_the_bpm(self):
+        out = db.map_beat_frames(GRID, "BeatGrid-2.0", lambda f: f * 44100 / 48000)
+        self.assertEqual(db.beat_frames(out, "BeatGrid-2.0"), [29590])
+        self.assertEqual(out[:11], GRID[:11])  # the BPM message, byte for byte
+
+    def test_a_beat_before_the_start_round_trips(self):
+        out = db.map_beat_frames(GRID, "BeatGrid-2.0", lambda f: -1200)
+        self.assertEqual(db.beat_frames(out, "BeatGrid-2.0"), [-1200])
+
+    def test_every_beat_of_a_beatmap_moves(self):
+        beat = lambda f: b"\x0a" + bytes([len(x := db._enc_varint(8) + db._enc_varint(f) + b"\x10\x01")]) + x
+        bmap = beat(100) + beat(30000) + beat(60000)
+        out = db.map_beat_frames(bmap, "BeatMap-1.0", lambda f: f + 7)
+        self.assertEqual(db.beat_frames(out, "BeatMap-1.0"), [107, 30007, 60007])
+        self.assertEqual(out.count(b"\x10\x01"), 3)  # each beat's other field kept
+
+    def test_set_beats_and_cue_length_write_the_row(self):
+        make_db(self.db, [("/m/a.mp3", 1)], "/m")
+        con = db.connect(self.db, write=True)
+        with db.write(con):
+            db.set_beats(con, 1, GRID)
+            db.set_cue_length(con, 1, 4410.5)
+        self.assertEqual(con.execute("SELECT beats FROM library WHERE id = 1").fetchone()[0], GRID)
+        self.assertEqual(con.execute("SELECT length FROM cues WHERE id = 1").fetchone()[0], 4410.5)

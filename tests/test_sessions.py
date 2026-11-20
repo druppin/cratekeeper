@@ -154,6 +154,8 @@ class Sessions(unittest.TestCase):
             (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.swap_locations(1, 2)),
             (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.copy_hot_cues(1, 2)),
             (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.set_cue_position(1, 0.0)),
+            (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.set_cue_length(1, 0.0)),
+            (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.set_beats(1, b"")),
             (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.set_bpm_lock(1)),
             (CRATESYNC_LIKE, lambda ctx: ctx.update_metadata(1, {"title": "x"})),  # field not claimed
         ]
