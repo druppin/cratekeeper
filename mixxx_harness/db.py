@@ -8,6 +8,7 @@ Every write runs in one transaction and refuses while a Mixxx process exists.
 import datetime
 import os
 import sqlite3
+import struct
 import subprocess
 from pathlib import Path
 
@@ -316,6 +317,20 @@ def set_beats(con, tid: int, beats: bytes) -> None:
     """Replace the track's grid blob, same beats_version. Keep its BPM locked (set_bpm_lock), or a
     beat analysis may replace the grid."""
     con.execute("UPDATE library SET beats = ? WHERE id = ?", (beats, tid))
+
+
+def set_bpm(con, tid: int, bpm: float) -> None:
+    """A BeatGrid-2.0 track's BPM: the grid's BPM message (field 1, a double in its field 1) and
+    library.bpm. The first beat stays, so doubling keeps every beat (Mixxx's x2 button).
+    Keep it locked (set_bpm_lock), or a beat analysis may replace it."""
+    version, beats = con.execute("SELECT beats_version, beats FROM library WHERE id = ?", (tid,)).fetchone()
+    if version != "BeatGrid-2.0" or not beats:
+        raise ValueError(f"track {tid}: BPM can only be set on a BeatGrid-2.0 grid, not {version!r}")
+    msg = bytes([1 << 3 | 1]) + struct.pack("<d", bpm)
+    out = bytearray()
+    for num, wire, _, raw in _pieces(beats):
+        out += _enc_varint(1 << 3 | 2) + _enc_varint(len(msg)) + msg if num == 1 and wire == 2 else raw
+    con.execute("UPDATE library SET beats = ?, bpm = ? WHERE id = ?", (bytes(out), bpm, tid))
 
 
 def add_hot_cues(con, tid: int, cues: list[tuple[float, int, str]]) -> list[int]:

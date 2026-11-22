@@ -1,6 +1,6 @@
 [project]
 name = "mixxx-harness"
-version = "0.2.0"
+version = "0.3.0"
 description = "The one way into Mixxx's mixxxdb.sqlite: writes only while Mixxx is closed, verified schema, backups"
 requires-python = ">=3.11"
 dependencies = []

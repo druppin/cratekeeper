@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0 (2026-11-21)
+
+- Sessions of the mod that owns tracks can set a BeatGrid-2.0 track's BPM (`set_bpm`): the grid's
+  BPM and `library.bpm`; the first beat stays. Used to double DnB that Mixxx read at half tempo.
+
 ## 0.2.0 (2026-11-19)
 
 - Sessions of the mod that owns tracks can set a cue's length (`set_cue_length`: intro, outro,

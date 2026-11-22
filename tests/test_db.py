@@ -147,3 +147,16 @@ class Beats(Base):
             db.set_cue_length(con, 1, 4410.5)
         self.assertEqual(con.execute("SELECT beats FROM library WHERE id = 1").fetchone()[0], GRID)
         self.assertEqual(con.execute("SELECT length FROM cues WHERE id = 1").fetchone()[0], 4410.5)
+
+    def test_set_bpm_rewrites_the_grid_bpm_and_keeps_the_first_beat(self):
+        make_db(self.db, [("/m/a.mp3", 1)], "/m")
+        con = db.connect(self.db, write=True)
+        with db.write(con):
+            con.execute("UPDATE library SET beats = ?, beats_version = 'BeatGrid-2.0', bpm = 123 WHERE id = 1", (GRID,))
+            db.set_bpm(con, 1, 246.0)
+        beats, bpm = con.execute("SELECT beats, bpm FROM library WHERE id = 1").fetchone()
+        self.assertEqual(beats, bytes.fromhex("0a09090000000000c06e40120408cffb01"))  # 246.0, frame 32207
+        self.assertEqual((bpm, db.beat_frames(beats, "BeatGrid-2.0")), (246.0, [32207]))
+        with self.assertRaises(ValueError), db.write(con):
+            con.execute("UPDATE library SET beats_version = 'BeatMap-1.0' WHERE id = 1")
+            db.set_bpm(con, 1, 100.0)

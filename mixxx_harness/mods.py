@@ -219,6 +219,9 @@ class Session:
     def set_beats(self, tid: int, beats: bytes) -> None:
         self._do(f"track {tid}: beatgrid rewritten", self._mod.owns.tracks, db.set_beats, tid, beats)
 
+    def set_bpm(self, tid: int, bpm: float) -> None:
+        self._do(f"track {tid}: BPM set to {bpm:g}", self._mod.owns.tracks, db.set_bpm, tid, bpm)
+
     def add_hot_cues(self, tid: int, cues: list[tuple[float, int, str]]) -> list[int]:
         return self._do(f"track {tid}: add {len(cues)} hot cues at {[round(c[0]) for c in cues]}", self._mod.owns.new_cues,
                         db.add_hot_cues, tid, cues)

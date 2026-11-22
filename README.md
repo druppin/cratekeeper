@@ -125,7 +125,7 @@ session mod: instead of `plan(con)` it has `session(ctx)` (`mods.Session`). It r
 each checked against what the mod owns: crate membership (`add_to_crate`, `remove_from_crate`,
 `empty_crate`), `update_metadata`, `remove_track`, `move_track`, `swap_locations`, cues
 (`copy_hot_cues`, `set_cue_position`, `add_hot_cues`, `set_intro_end`, `set_outro_start`,
-`set_cue_look`) and `set_bpm_lock`. Plan mods run first, then session mods. To test one, use
+`set_cue_look`), the beatgrid (`set_beats`, `set_bpm`) and `set_bpm_lock`. Plan mods run first, then session mods. To test one, use
 `mixxx_harness.testing.session()`: a real guarded `Session` on a throwaway database.
 
 ## Verified facts
