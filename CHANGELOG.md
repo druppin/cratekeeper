@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0 (2026-11-28)
+
+First public release, under the GPL (version 2 or later), the same license as Mixxx.
+
+- Still pre-1.0: the mod interface may change to fit what mod authors need (open an issue).
+- Supported: Mixxx 2.5.6 (schema 39) on Linux. macOS and Windows testing is still in progress;
+  on macOS every write is currently refused (the running-Mixxx check needs `/proc`).
+- `AGENTS.md` (and `CLAUDE.md`): context for AI coding assistants building mods.
+- README: install instructions; references to private repos removed.
+
 ## 0.3.0 (2026-11-21)
 
 - Sessions of the mod that owns tracks can set a BeatGrid-2.0 track's BPM (`set_bpm`): the grid's
@@ -15,7 +25,7 @@
 
 ## 0.1.0 (2026-11-16)
 
-First tagged version, so cratesync can pin a release instead of following `main`.
+First tagged version, so mods can pin a release instead of following `main`.
 
 - `mixxx_harness.db`: the only way into `mixxxdb.sqlite`. Writes only while Mixxx is closed,
   only on a verified schema (39, Mixxx 2.5.6), backup first, one transaction each.

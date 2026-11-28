@@ -9,7 +9,7 @@ from mixxx_harness import db, mods
 from mixxx_harness.mods import Change, Owns, Refused
 from mixxx_harness.testing import make_db
 
-CRATESYNC_LIKE = Owns(other_crates=True, fields=frozenset({"genre"}), tracks=True)
+OWNS_TRACKS = Owns(other_crates=True, fields=frozenset({"genre"}), tracks=True)
 
 
 class SessionMod:
@@ -61,7 +61,7 @@ class Sessions(unittest.TestCase):
                 ctx.remove_from_crate("Gig", 1, why="not marked yet")
                 ctx.add_to_crate("Gig", 2)
 
-        done, warnings = self.run_mods([SessionMod("cs", CRATESYNC_LIKE, body)])
+        done, warnings = self.run_mods([SessionMod("cs", OWNS_TRACKS, body)])
         self.assertEqual((warnings, seen, self.members("Gig")), ([], [[1]], [2]))
         self.assertEqual(len(done["cs"]), 5)
         self.assertIn("cs: track 1: remove from crate 'Gig' (not marked yet)", self.log.read_text())
@@ -88,7 +88,7 @@ class Sessions(unittest.TestCase):
         before = self.digest()
         _, warnings = self.run_mods([SessionMod("cg", guesser, onto_cued)])
         self.assertIn("already has hot cues", warnings[0])  # track 1 has 4: never added to, never overwritten
-        for owns in (CRATESYNC_LIKE, Owns(crates=frozenset({"x"}))):
+        for owns in (OWNS_TRACKS, Owns(crates=frozenset({"x"}))):
             _, warnings = self.run_mods([SessionMod("other", owns, body)])
             self.assertIn("not something other owns", warnings[0])
         self.assertEqual(self.digest(), before)
@@ -136,17 +136,17 @@ class Sessions(unittest.TestCase):
         for sql in ("DELETE FROM cues", "UPDATE library SET genre = 'x'", "DROP TABLE crates",
                     "PRAGMA user_version = 5", "COMMIT", "ATTACH 'x.db' AS x"):
             before = self.digest()
-            done, warnings = self.run_mods([SessionMod("cs", CRATESYNC_LIKE,
+            done, warnings = self.run_mods([SessionMod("cs", OWNS_TRACKS,
                                                        lambda ctx, sql=sql: ctx.con.execute(sql))])
             self.assertIn("not authorized", warnings[0], sql)
             self.assertEqual(self.digest(), before, sql)
-        _, warnings = self.run_mods([SessionMod("cs", CRATESYNC_LIKE, body)])
+        _, warnings = self.run_mods([SessionMod("cs", OWNS_TRACKS, body)])
         self.assertIn("not authorized", warnings[0])
         self.assertEqual(db.connect(self.db).execute("SELECT count(*) FROM crates WHERE name = 'sneaky'").fetchone()[0], 0)
 
     def test_writes_outside_a_transaction_or_a_claim_are_refused(self):
         cases = [
-            (CRATESYNC_LIKE, lambda ctx: ctx.add_to_crate("Gig", 1)),  # no ctx.write()
+            (OWNS_TRACKS, lambda ctx: ctx.add_to_crate("Gig", 1)),  # no ctx.write()
             (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.add_to_crate("Gig", 1)),
             (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.update_metadata(1, {"genre": "x"})),
             (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.remove_track(1)),
@@ -158,7 +158,7 @@ class Sessions(unittest.TestCase):
             (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.set_beats(1, b"")),
             (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.set_bpm_lock(1)),
             (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.set_bpm(1, 174.0)),
-            (CRATESYNC_LIKE, lambda ctx: ctx.update_metadata(1, {"title": "x"})),  # field not claimed
+            (OWNS_TRACKS, lambda ctx: ctx.update_metadata(1, {"title": "x"})),  # field not claimed
         ]
         for i, (owns, write) in enumerate(cases):
             def body(ctx, write=write, wrapped=i > 0):
@@ -180,7 +180,7 @@ class Sessions(unittest.TestCase):
                 ctx.add_to_crate("Suggested next", 1)  # named by the plan mod: refused
 
         suggest = PlanMod("suggest", Owns(crates=frozenset({"Suggested next"})), [])
-        _, warnings = self.run_mods([SessionMod("cs", CRATESYNC_LIKE, body), suggest])
+        _, warnings = self.run_mods([SessionMod("cs", OWNS_TRACKS, body), suggest])
         self.assertEqual(self.members("Genre: dnb"), [1])
         self.assertEqual(self.members("Suggested next"), [])
         self.assertTrue(warnings and "Suggested next" in warnings[0], warnings)
@@ -195,7 +195,7 @@ class Sessions(unittest.TestCase):
                 ctx.remove_track(2, why="test")
 
         before = self.digest()
-        done, warnings = self.run_mods([SessionMod("cs", CRATESYNC_LIKE, body)], dry_run=True)
+        done, warnings = self.run_mods([SessionMod("cs", OWNS_TRACKS, body)], dry_run=True)
         self.assertEqual(done["cs"], ["track 1: add to crate 'Gig'", "track 2: hide from the library"])
         self.assertEqual((flags, warnings, self.digest()), ([True], [], before))
         self.assertFalse(self.log.exists())
@@ -210,7 +210,7 @@ class Sessions(unittest.TestCase):
                 raise ConnectionError("pe1950 went away")
 
         other = PlanMod("other", Owns(crates=frozenset({"Mine"})), [Change("add_to_crate", 2, crate="Mine")])
-        done, warnings = self.run_mods([SessionMod("cs", CRATESYNC_LIKE, body), other])
+        done, warnings = self.run_mods([SessionMod("cs", OWNS_TRACKS, body), other])
         self.assertEqual(self.members("Gig"), [1])  # first transaction kept, second rolled back
         self.assertEqual(self.members("Mine"), [2])
         self.assertIn("cs stopped: ConnectionError('pe1950 went away') (its writes before this were kept)", warnings)
@@ -221,7 +221,7 @@ class Sessions(unittest.TestCase):
                 with ctx.write():
                     ctx.add_to_crate("Gig", 1)
 
-        _, warnings = self.run_mods([SessionMod("cs", CRATESYNC_LIKE, body)])
+        _, warnings = self.run_mods([SessionMod("cs", OWNS_TRACKS, body)])
         self.assertIn("MixxxRunning", warnings[0])
         self.assertEqual(self.members("Gig"), [])
 

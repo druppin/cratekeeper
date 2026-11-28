@@ -1,6 +1,6 @@
-"""The only code that touches mixxxdb.sqlite. Schema facts come from cratesync's
-docs/findings.md (spike 1, Mixxx 2.5.6) and this repo's README; nothing here is from memory
-of Mixxx.
+"""The only code that touches mixxxdb.sqlite. Schema facts were checked against Mixxx 2.5.6
+(its source and a real library) and are listed in this repo's README; nothing here is from
+memory of Mixxx.
 
 Paths are absolute, as Mixxx stores them in track_locations.location.
 Every write runs in one transaction and refuses while a Mixxx process exists.
@@ -141,9 +141,9 @@ def hot_cue_counts(con) -> dict[int, int]:
 
 def hot_cues(con, tid: int) -> list[tuple[int, float]]:
     """[(cue id, position)] of a track's hot cues. Positions are samples across all
-    channels (findings, spike 1) and can be fractional."""
+    channels (checked on Mixxx 2.5.6) and can be fractional."""
     rows = con.execute("SELECT id, position FROM cues WHERE track_id = ? AND hotcue >= 0 ORDER BY hotcue", (tid,))
-    return [tuple(r) for r in rows]  # tuples: sqlite3.Row never equals a tuple (findings, Phase 4)
+    return [tuple(r) for r in rows]  # tuples: sqlite3.Row never equals a tuple
 
 
 def audio_format(con, tid: int) -> tuple[int | None, int | None]:
@@ -235,7 +235,7 @@ def set_cue_length(con, cue_id: int, length: float) -> None:
 
 
 # --- the beatgrid: library.beats, a protobuf (Mixxx's beats.proto) -----------------------------
-# Seen in the library (cratesync findings, 2026-11-19, Mixxx 2.5.6): BeatGrid-2.0 is field 1 the
+# Seen in the library (2026-11-19, Mixxx 2.5.6): BeatGrid-2.0 is field 1 the
 # BPM message and field 2 the first Beat; BeatMap-1.0 is field 1 repeated, one Beat each. A Beat's
 # field 1 is its position in frames (int32). Every other byte is kept as it is.
 _BEAT_FIELD = {"BeatGrid-2.0": 2, "BeatMap-1.0": 1}
@@ -336,7 +336,7 @@ def set_bpm(con, tid: int, bpm: float) -> None:
 def add_hot_cues(con, tid: int, cues: list[tuple[float, int, str]]) -> list[int]:
     """Set hot cues 0, 1, ... on a track that has none: (position, color, label) each, positions
     in samples across all channels. Type 1 and length 0, like every hot cue Mixxx wrote in the
-    library (cratesync findings, spike 1). Returns the new cue ids."""
+    library. Returns the new cue ids."""
     if con.execute("SELECT count(*) FROM cues WHERE track_id = ? AND hotcue >= 0", (tid,)).fetchone()[0]:
         raise ValueError(f"track {tid} already has hot cues")
     return [con.execute("INSERT INTO cues (track_id, type, position, length, hotcue, label, color) "
@@ -379,7 +379,7 @@ def set_cue_look(con, cue_id: int, color: int, label: str) -> None:
 
 
 def set_bpm_lock(con, tid: int, locked: bool = True) -> None:
-    """Mixxx's BPM lock: 1 is what its lock button writes (cratesync findings, 2026-11-14).
+    """Mixxx's BPM lock: 1 is what its lock button writes (checked 2026-11-14).
     Beat analysis skips a locked track, so a re-analysis redraws the waveform and ReplayGain
     but keeps the grid."""
     con.execute("UPDATE library SET bpm_lock = ? WHERE id = ?", (int(locked), tid))
@@ -397,8 +397,8 @@ def copy_hot_cues(con, src: int, dst: int, shift: float = 0.0) -> list[tuple[int
 
 
 def move_track(con, tid: int, new_path: str) -> None:
-    """Point one track's location at a new file, the way relocate() moved the library
-    (findings, Phase 3): the library row, its cues and crates stay."""
+    """Point one track's location at a new file, the way relocate() moved the library:
+    the library row, its cues and crates stay."""
     con.execute("UPDATE track_locations SET location = ?, filename = ?, directory = ? "
                 "WHERE id = (SELECT location FROM library WHERE id = ?)",
                 (new_path, os.path.basename(new_path), os.path.dirname(new_path), tid))

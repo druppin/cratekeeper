@@ -1,4 +1,4 @@
-"""The host (cratesync's docs/restructure.md, step 4): start Mixxx through this, and every
+"""The host: start Mixxx through this, and every
 installed mod's changes are applied before Mixxx opens and again after it closes.
 
     python -m mixxx_harness launch      # back up, apply, start Mixxx, apply again on close

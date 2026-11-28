@@ -1,4 +1,4 @@
-"""The mod interface (cratesync's docs/restructure.md, steps 3 and 5).
+"""The mod interface.
 
 A mod is an object published by a pip package as an entry point in the "mixxx_harness.mods"
 group:

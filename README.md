@@ -1,12 +1,38 @@
 # mixxx-harness
 
-A small core that owns all access to Mixxx's `mixxxdb.sqlite` and decides when writes happen.
-Everything else plugs in as a mod: cratesync first, later the set builder and
-[mixxx-suggest-next](https://github.com/druppin/mixxx-suggest-next). Plan: cratesync's
-`docs/restructure.md`. Status (2026-11-16, v0.1.0): steps 2-5 and 8 done; the mod interface
-may still change while the set builder becomes mod #2 (step 6). `mixxx_harness.db` (the only way into the database),
+A small core that owns all access to [Mixxx](https://mixxx.org)'s `mixxxdb.sqlite` and decides
+when writes happen. Everything else plugs in as a mod: a pip package that declares what it owns
+(crates, fields, cues) and plans or makes its changes through the harness, which refuses
+anything outside that. Modules: `mixxx_harness.db` (the only way into the database),
 `mixxx_harness.mods` (the mod interface), `mixxx_harness.host` (launch, plan, dashboard) and
-`mixxx_harness.testing` (throwaway test databases). Tests: `uv run python -m unittest discover tests`.
+`mixxx_harness.testing` (throwaway test databases).
+
+**Status: 0.4.0, pre-1.0.** The mod interface may still change. If something gets in the
+way of the mod you're writing, open an issue; changes that would help other mods too get
+made before 1.0.
+
+**Mixxx 2.5.6 only.** Writes are allowed only on database schema 39, the one Mixxx 2.5.6
+uses. Any other version can be read but never written (see "What the core promises", 3).
+
+**Platforms:** Linux is tested and in daily use. macOS and Windows testing is still in progress:
+
+- macOS: not supported yet. The check for a running Mixxx reads `/proc`, which macOS doesn't
+  have, so every write is refused (safe, but nothing gets applied). The default database path
+  is Linux's too; set `mixxx_db` in the config.
+- Windows: written for, never run there. The process name (`mixxx.exe`), database location,
+  launch lock and notifications are unverified.
+
+## Install
+
+```
+pip install "mixxx-harness[gui] @ git+https://github.com/druppin/mixxx-harness@v0.4.0"
+```
+
+Drop `[gui]` if you don't need the dashboard (it pulls in PySide6). Mods pin a tag the same
+way. Tests: `uv run python -m unittest discover tests`.
+
+Building a mod with an AI coding assistant? Point it at [`AGENTS.md`](AGENTS.md) (also read
+as `CLAUDE.md`).
 
 ## Running it
 
@@ -28,9 +54,6 @@ somewhere stable and give a `mixxx-harness-dashboard.desktop` entry its full pat
 `Exec` of `python -m mixxx_harness dashboard`. A bare `Icon=mixxx-harness-dashboard` shows Mixxx's
 icon until you log in again if the icon folder is new: KDE scans icon folders only at login, and
 a name it can't find falls back by dropping its last `-part`, to `mixxx`.
-
-Windows: written for, never run there. The process name (`mixxx.exe`), database location,
-launch lock and notifications are unverified.
 
 Config is optional: `~/.config/mixxx-harness/config.toml` (or `$MIXXX_HARNESS_CONFIG`), with
 `mixxx_db`, `mixxx_cmd`, `state_dir`, `actions_log`, `backups_kept`, `live_mods` (off: `[]`); defaults are in
@@ -57,7 +80,7 @@ Nothing goes in the core that isn't one of these.
 4. **Every change has a dry-run** that shows what would change and writes nothing.
    Done for mods: `mods.run(..., dry_run=True)` and `mods.describe()`.
 5. **Destructive actions are logged to `actions.log`.** Done for mods: removals are logged by
-   `mods.run()`; cratesync's own code still uses its `common/actions.py`.
+   `mods.run()`.
 6. **Queued changes are applied when Mixxx closes.** Done: `host.launch()` applies every
    mod's plan before Mixxx starts and again after it closes.
 7. **Each mod declares what it owns** (crates, fields, track hiding), and the core refuses
@@ -65,10 +88,14 @@ Nothing goes in the core that isn't one of these.
    `mods.vet()` (a conflict skips the mods
    involved, with a warning; the rest run), `mods.check()`.
 
-Also kept from cratesync's rules: every write is one transaction (all or nothing), and tests
+Also: every write is one transaction (all or nothing), and tests
 use a fixture copy, never the real `mixxxdb.sqlite`.
 
 ## Writing a mod
+
+**License for mods:** the harness is GPL-2.0-or-later, and a mod imports it, so a mod you
+share should use a GPL-compatible license (GPL, LGPL, MIT, BSD, Apache-2.0 with GPL-3.0+).
+Closed-source mods can't be distributed.
 
 A mod is a pip package that publishes one object through an entry point:
 
@@ -107,8 +134,7 @@ refused. Intro and outro rows, worked out from the library (2026-11-14): intro t
 `position`, end `position + length` (length 0 = no end); outro type 7, `position` -1 with the end
 in `length` when no start is set, else start `position`, end `position + length`. Positions, moving and
 copying cues stay with `tracks=True`. Hot cues it writes are type 1 and length 0, like every
-hot cue in the library (cratesync findings, spike 1); cratesync's cue check has inserted
-cue rows this way since Phase 6.
+hot cue Mixxx 2.5.6 writes.
 
 A mod can also offer a dashboard page: an optional `page()` method returning a PySide6 widget.
 
@@ -119,12 +145,12 @@ runs it in a thread while Mixxx runs. It loops until `stop.is_set()`, calling
 moment. You allow it with `live_mods = ["suggest-next"]` in the config. Mixxx shows the new
 tracks after you click another crate and back.
 
-A mod whose work is a sequence (read, decide, write, read again: cratesync's cue check) is a
+A mod whose work is a sequence (read, decide, write, read again: a cue check, say) is a
 session mod: instead of `plan(con)` it has `session(ctx)` (`mods.Session`). It reads through
 `ctx.con` and writes inside `with ctx.write():` (one transaction each) through `ctx`'s methods,
 each checked against what the mod owns: crate membership (`add_to_crate`, `remove_from_crate`,
 `empty_crate`), `update_metadata`, `remove_track`, `move_track`, `swap_locations`, cues
-(`copy_hot_cues`, `set_cue_position`, `add_hot_cues`, `set_intro_end`, `set_outro_start`,
+(`copy_hot_cues`, `set_cue_position`, `set_cue_length`, `add_hot_cues`, `set_intro_end`, `set_outro_start`,
 `set_cue_look`), the beatgrid (`set_beats`, `set_bpm`) and `set_bpm_lock`. Plan mods run first, then session mods. To test one, use
 `mixxx_harness.testing.session()`: a real guarded `Session` on a throwaway database.
 
@@ -141,5 +167,16 @@ each checked against what the mod owns: crate membership (`add_to_crate`, `remov
   does. Mixxx drops hidden tracks from a playlist when it opens that playlist. One difference
   on purpose: Mixxx keeps a hidden track's crate membership (it returns on unhide);
   `remove_track` deletes it, and logs that as destructive.
-- Everything else about Mixxx: cratesync's `docs/findings.md` and mixxx-suggest-next's
-  `docs/findings.md`.
+- **Cue positions** are samples across all channels (a stereo frame is 2), and can be
+  fractional. Hot cues Mixxx writes are type 1 with length 0.
+- **BPM lock**: `library.bpm_lock = 1` is what Mixxx's lock button writes (2026-11-14). Beat
+  analysis skips a locked track.
+- **Beatgrid** (2026-11-19): `library.beats` is a protobuf (Mixxx's `beats.proto`).
+  BeatGrid-2.0: field 1 the BPM message, field 2 the first beat. BeatMap-1.0: field 1
+  repeated, one beat each. A beat's field 1 is its position in frames (int32).
+
+## License
+
+Copyright (C) 2026 druppin. Same license as Mixxx: free software under the GNU General Public
+License as published by the Free Software Foundation, either version 2 of the License or (at
+your option) any later version. It comes with no warranty. The full text is in `LICENSE`.

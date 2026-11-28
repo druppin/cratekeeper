@@ -1,5 +1,5 @@
-"""Live writes: the one exception to "write only while Mixxx is closed" (cratesync's
-docs/restructure.md, step 8; spike 11 in mixxx-suggest-next's findings showed it works).
+"""Live writes: the one exception to "write only while Mixxx is closed" (tried against a
+running Mixxx 2.5.6 on 2026-11-13).
 
 Only for a mod that asks (Owns(live=True)) AND that you allow by name in the harness config
 (live_mods = ["suggest-next"]). Such a mod may only set which tracks are in crates it names
