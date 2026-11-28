@@ -31,6 +31,8 @@ pip install "mixxx-harness[gui] @ git+https://github.com/druppin/mixxx-harness@v
 Drop `[gui]` if you don't need the dashboard (it pulls in PySide6). Mods pin a tag the same
 way. Tests: `uv run python -m unittest discover tests`.
 
+**Mods:** [`MODS.md`](MODS.md) lists the known ones and how to add yours.
+
 Building a mod with an AI coding assistant? Point it at [`AGENTS.md`](AGENTS.md) (also read
 as `CLAUDE.md`).
 

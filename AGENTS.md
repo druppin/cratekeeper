@@ -71,6 +71,13 @@ For plan mods: `mods.run(path, [my_mod], backup_dir, actions_log, dry_run=True)`
 changes and warnings without writing. On a real library, `python -m mixxx_harness plan` is
 the dry run.
 
+## Publishing a mod
+
+When a mod is ready to share: give its repo the `mixxx-harness-mod` GitHub topic, pin a
+harness tag rather than `main`, and open a pull request adding a row to `MODS.md` (its
+checklist is the bar). Before claiming `tracks`, `new_cues` or `other_crates`, check
+`MODS.md` for mods that already claim them; two such mods can't be installed together.
+
 ## When the interface doesn't fit
 
 Don't work around the harness (no direct SQL, no claiming more than you need to get past a
