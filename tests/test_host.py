@@ -172,15 +172,40 @@ class Host(unittest.TestCase):
         progress.state["since"] -= dashboard.MIXXX_OPENS_WITHIN
         progress._write()
         p.refresh()
-        self.assertEqual(p.label.text(), "Mixxx is running.")
-        self.assertTrue(p.bar.isHidden())
-        self.assertTrue(p.cancel.isHidden())
+        self.assertTrue(p.isHidden())  # Mixxx is up: the status line says so
         progress.state["pid"] = 2 ** 22 + 1  # above Linux's pid limit: a launcher that was killed
         progress._write()
         p.refresh()
         self.assertTrue(p.isHidden())
         p.close()
         app.processEvents()
+
+    @unittest.skipIf(QApplication is None, "needs PySide6 (uv sync, dev group)")
+    def test_harness_tab_rows_and_status(self):
+        from mixxx_harness import dashboard
+        live = FakeMod("live-one", Owns(crates=frozenset({"A", "B"}), live=True), [])
+        plain = FakeMod("plain", Owns(fields=frozenset({"genre"}), tracks=True), [])
+        ep = lambda name: mock.Mock(dist=mock.Mock(version="9", metadata={"Summary": f"{name} does things"}))
+        eps = [ep("live-one"), ep("plain"), ep("gone"), ep("broken"), ep("clash")]
+        for e, n in zip(eps, ["live-one", "plain", "gone", "broken", "clash"]):
+            e.name = n
+        rows, general = dashboard.mod_rows([live, plain], ["skipped broken: failed to load: ImportError()",
+                                                           "skipped clash: crate 'A' is also claimed by live-one",
+                                                           "unrelated warning"], eps, {"gone"})
+        by = {r["name"]: r for r in rows}
+        self.assertEqual([r["name"] for r in rows], ["broken", "clash", "gone", "live-one", "plain"])
+        self.assertEqual({n: r["state"] for n, r in by.items()},
+                         {"broken": "problem", "clash": "problem", "gone": "off", "live-one": "live", "plain": "on"})
+        self.assertIn("failed to load", by["broken"]["why"])
+        self.assertEqual(by["gone"]["why"], "")  # switched off is not a problem
+        self.assertEqual((by["live-one"]["owns"], by["live-one"]["about"]), ("2 crates", "live-one does things"))
+        self.assertEqual(by["plain"]["owns"], "1 field · tracks")
+        self.assertEqual(general, ["unrelated warning"])
+        self.assertEqual(dashboard.tidy_summary("A mixxx-harness mod that guesses cues"), "Guesses cues")
+        self.assertEqual(dashboard.tidy_summary("A live crate, as a mixxx-harness mod"), "A live crate")
+        self.assertEqual(dashboard.status(self.cfg)[:2], ("ok", "Mixxx is closed — safe to launch"))
+        with mock.patch.object(db, "mixxx_running", return_value=True):
+            self.assertEqual(dashboard.status(self.cfg)[0], "warn")  # open, but not through the harness
 
     @unittest.skipIf(QApplication is None, "needs PySide6 (uv sync, dev group)")
     def test_dashboard_shows_mod_pages_and_survives_a_broken_one(self):
@@ -194,10 +219,12 @@ class Host(unittest.TestCase):
               FakeMod("bad", Owns(), [], page=broken), FakeMod("plain", Owns(), [])]
         w = dashboard.Dashboard(self.cfg, ms, ["skipped x: test"])
         self.assertEqual([w.tabText(i) for i in range(w.count())], ["Harness", "good", "bad"])
-        home = w.widget(0).findChild(QLabel).text()
-        self.assertIn("Schema version: 39 (verified)", home)
-        self.assertIn("good 0: owns crates ['Next']", home)
-        self.assertIn("Warning: skipped x: test", home)
+        home = " | ".join(l.text() for l in w.widget(0).findChildren(QLabel))
+        self.assertIn("Mixxx is closed — safe to launch", home)
+        self.assertIn("schema 39", home)
+        self.assertIn("<b>good</b>", home)
+        self.assertIn("1 crate", home)
+        self.assertIn("skipped x: test", home)  # not about an installed mod: shown under the list
         self.assertIn("failed to open", w.widget(2).text())
         w.close()
         app.processEvents()

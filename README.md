@@ -7,7 +7,7 @@ anything outside that. Modules: `mixxx_harness.db` (the only way into the databa
 `mixxx_harness.mods` (the mod interface), `mixxx_harness.host` (launch, plan, dashboard) and
 `mixxx_harness.testing` (throwaway test databases).
 
-**Status: 0.5.0, pre-1.0.** The mod interface may still change. If something gets in the
+**Status: 0.6.0, pre-1.0.** The mod interface may still change. If something gets in the
 way of the mod you're writing, open an issue; changes that would help other mods too get
 made before 1.0.
 
@@ -25,7 +25,7 @@ uses. Any other version can be read but never written (see "What the core promis
 ## Install
 
 ```
-pip install "mixxx-harness[gui] @ git+https://github.com/druppin/mixxx-harness@v0.5.0"
+pip install "mixxx-harness[gui] @ git+https://github.com/druppin/mixxx-harness@v0.6.0"
 ```
 
 Drop `[gui]` if you don't need the dashboard (it pulls in PySide6). Mods pin a tag the same

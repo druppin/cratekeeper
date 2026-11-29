@@ -1,13 +1,18 @@
-"""The dashboard: one tab per mod that offers a page, plus a Harness tab listing installed
-mods, what each owns, and any warnings. A mod offers a page with an optional method
+"""The dashboard: one tab per mod that offers a page, plus a Harness tab: whether it's safe to
+launch, one row per mod (switch, what it is, what it claims, its state), and harness updates. A mod offers a page with an optional method
 `page() -> QWidget`. Needs PySide6 (`pip install mixxx-harness[gui]`)."""
 import os
+import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QApplication, QCheckBox, QGroupBox, QLabel, QProgressBar, QPushButton, QTextBrowser, QTabWidget, QVBoxLayout, QWidget
+from html import escape
+
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (QApplication, QCheckBox, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QProgressBar,
+                               QPushButton, QTabWidget, QTextBrowser, QVBoxLayout, QWidget)
 
 from mixxx_harness import db, host, mods, update
 
@@ -15,30 +20,83 @@ from mixxx_harness import db, host, mods, update
 MIXXX_OPENS_WITHIN = 60  # seconds; it took ~35 s on 2026-11-14
 
 
-def summary(cfg, installed, warnings) -> str:
-    lines = [f"Database: {cfg.mixxx_db}"]
+LEVELS = {"ok": "#3fb950", "busy": "#58a6ff", "warn": "#d29922", "bad": "#f85149"}  # read on light and dark
+
+
+def status(cfg) -> tuple[str, str, str]:
+    """(level, headline, detail) for the top of the Harness tab. The headline says it in words;
+    the colour only repeats it."""
     try:
         con = db.connect(cfg.mixxx_db)
         version = db.schema_version(con)
         con.close()
-        ok = "verified" if version in db.VERIFIED_SCHEMAS else "NOT verified: no writes"
-        lines.append(f"Schema version: {version} ({ok})")
     except Exception as e:  # missing or unreadable DB: show it, don't crash the window
-        lines.append(f"Can't read the database: {e}")
+        return "bad", "Can't read the Mixxx library", f"{cfg.mixxx_db}: {e}"
+    detail = f"{cfg.mixxx_db} · schema {version}"
+    if version not in db.VERIFIED_SCHEMAS:
+        return "bad", f"Schema {version} isn't verified: mods won't write", detail
+    s = host.read_progress(cfg.state_dir / "launch.json")
     try:
-        lines.append(f"Mixxx running: {'yes (writes wait until it closes)' if db.mixxx_running() else 'no'}")
+        running = db.mixxx_running()
     except Exception as e:
-        lines.append(f"Can't tell if Mixxx is running (writes are refused): {e}")
-    lines.append("")
-    lines.append("Mods:" if installed else "No mods installed.")
-    for m in installed:
-        owns = [f"crates {sorted(m.owns.crates)}"] if m.owns.crates else []
-        owns += [f"fields {sorted(m.owns.fields)}"] if m.owns.fields else []
-        owns += ["track hiding"] if m.owns.tracks else []
-        owns += ["new hot cues, intro/outro and cue colors"] if m.owns.new_cues else []
-        lines.append(f"  {m.name} {m.version}: owns {', '.join(owns) or 'nothing'}")
-    lines += [""] + [f"Warning: {w}" for w in warnings] if warnings else []
-    return "\n".join(lines)
+        return "bad", "Can't tell if Mixxx is running, so every write is refused", f"{detail} · {e}"
+    if s and s.get("step") == 2 and running:
+        return "busy", "Mixxx is running — live mods only; the rest run when it closes", detail
+    if s:
+        return "busy", "Mixxx is launching", detail
+    if running:
+        return "warn", "Mixxx is open, but not through the harness: mods wait until it closes", detail
+    return "ok", "Mixxx is closed — safe to launch", detail
+
+
+def owns_text(owns) -> tuple[str, str]:
+    """A short summary of a claim ("11 crates · 4 fields") and the full one, for a tooltip."""
+    short, full = [], []
+    if owns.crates:
+        short.append(f"{len(owns.crates)} crate{'s' * (len(owns.crates) > 1)}")
+        full += [f"crate: {c}" for c in sorted(owns.crates)]
+    if getattr(owns, "other_crates", False):
+        short.append("other crates")
+        full.append("every crate no other mod names")
+    if owns.fields:
+        short.append(f"{len(owns.fields)} field{'s' * (len(owns.fields) > 1)}")
+        full.append("fields: " + ", ".join(sorted(owns.fields)))
+    if owns.tracks:
+        short.append("tracks")
+        full.append("hiding and moving tracks, editing cues")
+    if owns.new_cues:
+        short.append("new cues")
+        full.append("new hot cues, intro/outro and cue colors")
+    return " · ".join(short) or "nothing", "\n".join(full) or "Changes nothing in the library"
+
+
+def tidy_summary(text: str) -> str:
+    """A package summary without the "a mixxx-harness mod" every mod says: this list is all mods."""
+    text = re.sub(r",? as an? mixxx-harness mod\.?$", "", text.strip(), flags=re.I)
+    rest = re.sub(r"^an? mixxx-harness mod (that|which|to) ", "", text, flags=re.I)
+    return rest[:1].upper() + rest[1:] if rest != text else text
+
+
+def mod_rows(installed, warnings, eps, off) -> tuple[list[dict], list[str]]:
+    """One row per mod, installed or switched off, with its state; and the warnings that
+    aren't about any one of them."""
+    loaded = {m.name: m for m in installed}
+    dists = {ep.name: getattr(ep, "dist", None) for ep in eps}
+    why, general = {}, []
+    for w in warnings:
+        name = w.split(":")[0].removeprefix("skipped ").removesuffix(" stopped") if ":" in w else None
+        (why.setdefault(name, []) if name in loaded or name in dists else general).append(w)
+    rows = []
+    for name in sorted(set(loaded) | set(dists)):
+        m, dist = loaded.get(name), dists.get(name)
+        about = tidy_summary(dist.metadata["Summary"] or "") if dist else ""
+        owns, owns_full = owns_text(m.owns) if m else ("", "")
+        state = "off" if name in off else "problem" if name in why or not m else \
+            "live" if getattr(m.owns, "live", False) else "on"
+        rows.append(dict(name=name, version=m.version if m else (dist.version if dist else ""), about=about,
+                         owns=owns, owns_full=owns_full, state=state,
+                         why="\n".join(why.get(name, [])) or ("" if m or name in off else "didn't load")))
+    return rows, general
 
 
 class LaunchProgress(QWidget):
@@ -53,8 +111,9 @@ class LaunchProgress(QWidget):
         self.bar.setRange(0, 0)  # busy: mods can't say how far along they are
         self.detail.setWordWrap(True)
         layout = QVBoxLayout(self)
-        for w in (self.label, self.bar, self.detail, self.cancel):
+        for w in (self.label, self.bar, self.detail):
             layout.addWidget(w)
+        layout.addWidget(self.cancel, 0, Qt.AlignmentFlag.AlignLeft)
         self.timer = QTimer(self, interval=1000, timeout=self.refresh)
         self.timer.start()
         self.refresh()
@@ -65,36 +124,104 @@ class LaunchProgress(QWidget):
             self.hide()
             return
         elapsed = int(time.time() - s["since"])
-        running = s["step"] == 2 and elapsed >= MIXXX_OPENS_WITHIN
-        self.label.setText("Mixxx is running." if running else
-                           f"Launching Mixxx, step {s['step']} of {host.STEPS}: {s['text']} ({elapsed} s)")
-        self.bar.setVisible(not running)
-        self.detail.setText("" if running else s.get("detail", ""))
+        if s["step"] == 2 and elapsed >= MIXXX_OPENS_WITHIN:  # Mixxx is up: the status line says so
+            self.hide()
+            return
+        self.label.setText(f"Launching Mixxx, step {s['step']} of {host.STEPS}: {s['text']} ({elapsed} s)")
+        self.detail.setText(s.get("detail", ""))
         self.cancel.setVisible(s["step"] == 1)  # only before Mixxx opens: after that, cancelling would lose the after pass
         self.show()
 
 
-class ModSwitches(QGroupBox):
-    """One checkbox per installed mod; unticking one stops the harness from loading it.
-    The line under them says what a switch just did, given the launch running right now."""
+class StatusLine(QWidget):
+    """The top of the Harness tab: is it safe to launch, and the log one click away."""
 
     def __init__(self, cfg):
-        super().__init__("Mods on/off")
+        super().__init__()
         self.cfg = cfg
-        layout = QVBoxLayout(self)
+        self.dot, self.headline, self.detail = QLabel("●"), QLabel(), QLabel()
+        self.headline.setStyleSheet("font-size: 15pt; font-weight: 600;")
+        self.detail.setStyleSheet("color: palette(placeholder-text);")
+        self.detail.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        log = QPushButton("Open log")
+        log.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(cfg.state_dir / "host.log"))))
+        text = QVBoxLayout()
+        text.addWidget(self.headline)
+        text.addWidget(self.detail)
+        row = QHBoxLayout(self)
+        row.addWidget(self.dot, 0, Qt.AlignmentFlag.AlignTop)
+        row.addLayout(text, 1)
+        row.addWidget(log, 0, Qt.AlignmentFlag.AlignTop)
+        self.timer = QTimer(self, interval=2000, timeout=self.refresh)
+        self.timer.start()
+        self.refresh()
+
+    def refresh(self):
+        self.level, headline, detail = status(self.cfg)
+        self.dot.setStyleSheet(f"color: {LEVELS[self.level]}; font-size: 22pt;")
+        self.headline.setText(headline)
+        self.detail.setText(detail)
+
+
+class ModList(QGroupBox):
+    """One row per mod: its switch, name and version, what it is, what it claims, its state.
+    Unticking one stops the harness loading it; the line below says what that did right now."""
+
+    BADGES = {"on": ("on", "ok"), "live": ("live", "busy"), "off": ("off", None), "problem": ("problem", "bad")}
+
+    def __init__(self, cfg, installed, warnings):
+        super().__init__("Mods")
+        self.cfg = cfg
         off = host.disabled(cfg)
-        names = sorted({ep.name for ep in mods.entry_points(group=mods.GROUP)})
-        for name in names:
-            box = QCheckBox(name, checked=name not in off)
-            box.toggled.connect(lambda on, name=name: self.switch(name, on))
-            layout.addWidget(box)
-        self.said = QLabel("" if names else "No mods installed.")
+        rows, general = mod_rows(installed, warnings, mods.entry_points(group=mods.GROUP), off)
+        grid = QGridLayout()
+        grid.setColumnStretch(2, 1)
+        grid.setHorizontalSpacing(14)
+        for i, r in enumerate(rows):
+            box = QCheckBox(checked=r["name"] not in off)
+            box.setToolTip(f"Switch {r['name']} on or off")
+            box.toggled.connect(lambda on, name=r["name"]: self.switch(name, on))
+            name = QLabel(f"<b>{escape(r['name'])}</b> <span style='color: palette(placeholder-text)'>"
+                          f"{escape(r['version'])}</span>")
+            about, owns = plain(r["about"]), plain(r["owns"])
+            about.setWordWrap(True)
+            owns.setToolTip(r["owns_full"])
+            text, level = self.BADGES[r["state"]]
+            badge = plain(text)
+            badge.setStyleSheet(f"color: {LEVELS[level]}; font-weight: 600;" if level else "color: palette(placeholder-text);")
+            badge.setToolTip(r["why"])
+            for col, w in enumerate((box, name, about, owns, badge)):
+                grid.addWidget(w, 2 * i, col)
+            if r["why"]:  # a problem shows on its own mod's row, not in a list further down
+                why = plain(r["why"])
+                why.setWordWrap(True)
+                why.setStyleSheet(f"color: {LEVELS['bad']};")
+                grid.addWidget(why, 2 * i + 1, 1, 1, 4)
+        layout = QVBoxLayout(self)
+        layout.addLayout(grid)
+        if not rows:
+            layout.addWidget(QLabel("No mods installed. MODS.md in the harness repo lists known ones."))
+        for w in general:
+            warn = plain(w)
+            warn.setWordWrap(True)
+            warn.setStyleSheet(f"color: {LEVELS['warn']};")
+            layout.addWidget(warn)
+        self.said = plain("")
         self.said.setWordWrap(True)
+        self.said.hide()
         layout.addWidget(self.said)
 
     def switch(self, name, on):
         host.set_disabled(self.cfg, name, not on)
         self.said.setText(switch_effect(self.cfg, name, on))
+        self.said.show()
+
+
+def plain(text) -> QLabel:
+    """A label that never reads its text as HTML (mod names and warnings come from mods)."""
+    label = QLabel(text)
+    label.setTextFormat(Qt.TextFormat.PlainText)
+    return label
 
 
 def switch_effect(cfg, name, on) -> str:
@@ -114,19 +241,29 @@ def switch_effect(cfg, name, on) -> str:
     return f"{name} {'stops at its next live update, and ' if live else ''}is skipped when Mixxx closes."
 
 
-class Updates(QGroupBox):
-    """Check GitHub for a newer harness release, read its notes, install it or roll back.
-    Only in the menu's harness environment (update.env_dir()); a dev checkout says so."""
+class Updates(QWidget):
+    """One row: the installed harness, Check for updates, and a quiet roll back link. A newer
+    release's notes and Install appear below it. Only in the menu's harness environment
+    (update.env_dir()); a dev checkout says so."""
 
     def __init__(self, cfg):
-        super().__init__("Harness updates")
+        super().__init__()
         self.cfg, self.env, self.pool, self.job = cfg, update.env_dir(), ThreadPoolExecutor(1), None
         self.status, self.notes = QLabel(), QTextBrowser(openExternalLinks=True)
         self.status.setWordWrap(True)
-        self.check, self.install, self.back = QPushButton("Check for updates"), QPushButton(), QPushButton()
+        self.check, self.install = QPushButton("Check for updates"), QPushButton()
+        self.back = QPushButton(flat=True)
+        self.back.setStyleSheet("color: palette(placeholder-text); text-decoration: underline;")
+        self.back.setCursor(Qt.CursorShape.PointingHandCursor)
+        row = QHBoxLayout()
+        row.addWidget(self.status, 1)
+        row.addWidget(self.check)
+        row.addWidget(self.back)
         layout = QVBoxLayout(self)
-        for w in (self.status, self.check, self.notes, self.install, self.back):
-            layout.addWidget(w)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addLayout(row)
+        layout.addWidget(self.notes)
+        layout.addWidget(self.install, 0, Qt.AlignmentFlag.AlignRight)
         self.notes.hide()
         self.install.hide()
         self.check.clicked.connect(lambda: self.run(update.latest, self.checked))
@@ -144,10 +281,10 @@ class Updates(QGroupBox):
             self.back.hide()
             return
         self.staging = bool(os.environ.get("MIXXX_HARNESS_ENV"))
-        self.setTitle(f"Harness updates (STAGING TEST: {self.env})" if self.staging else "Harness updates")
-        self.status.setText(f"Installed: {update.current_tag(self.env)}")
+        self.status.setText((f"STAGING TEST ({self.env}): " if self.staging else "") +
+                            f"Harness {update.current_tag(self.env)}")
         prev = update.can_roll_back(self.env)
-        self.back.setText(f"Roll back to {prev}")
+        self.back.setText(f"roll back to {prev}")
         self.back.setVisible(bool(prev))
 
     def run(self, work, then, busy="Checking GitHub…"):
@@ -180,18 +317,18 @@ class Updates(QGroupBox):
         self.notes.setMarkdown(f"## {release['name']}\n\n{release['notes']}\n\n[On GitHub]({release['url']})")
         self.notes.show()
         if now and update.newer(release["tag"], now):
-            self.status.setText(f"Installed: {now}. {release['tag']} is available.")
+            self.status.setText(f"{self.status.text()} · {release['tag']} is available")
             self.install.setText(f"Install {release['tag']} (Mixxx must be closed)")
             self.install.show()
         else:
-            self.status.setText(f"Installed: {now}. That's the newest release.")
+            self.status.setText(f"{self.status.text()} · that's the newest release")
             self.install.hide()
 
     def installed(self, _):
         self.install.hide()
         self.notes.hide()
         self.show_installed()
-        self.status.setText(f"{self.status.text()}. Done: " + ("only the staging environment changed; nothing you run uses it."
+        self.status.setText(f"{self.status.text()} · done: " + ("only the staging environment changed; nothing you run uses it."
                             if self.staging else "close and reopen this window; Mixxx uses it from its next launch."))
 
 
@@ -201,15 +338,13 @@ class Dashboard(QTabWidget):
         self.setWindowTitle("Mixxx harness")
         self.resize(1000, 700)
         home = QWidget()
-        label = QLabel(summary(cfg, installed, warnings))
-        label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        label.setWordWrap(True)  # a long "owns" line wraps instead of widening the window
         layout = QVBoxLayout(home)
-        layout.addWidget(label)
-        layout.addWidget(ModSwitches(cfg))
-        layout.addWidget(Updates(cfg))
+        layout.setSpacing(12)
+        layout.addWidget(StatusLine(cfg))
         layout.addWidget(LaunchProgress(cfg))
+        layout.addWidget(ModList(cfg, installed, warnings))
         layout.addStretch()
+        layout.addWidget(Updates(cfg))
         self.addTab(home, "Harness")
         for m in installed:
             if hasattr(m, "page"):

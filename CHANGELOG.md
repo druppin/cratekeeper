@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0 (2026-11-29)
+
+A clearer Harness tab.
+
+- **The Harness tab, redone:** a status line on top says in words (and colour) whether it's
+  safe to launch, with an Open log button; one row per mod with its switch, version, what it
+  is (the package's summary), a short claim ("12 crates", hover for the list) and a state
+  (on, live, off, problem). A mod's problem shows on its own row. Updates are one row at
+  the bottom, with roll back as a quiet link.
+
 ## 0.5.0 (2026-11-29)
 
 Turning mods off, getting out of a stuck launch, and updating from the dashboard.
