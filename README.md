@@ -7,7 +7,7 @@ anything outside that. Modules: `mixxx_harness.db` (the only way into the databa
 `mixxx_harness.mods` (the mod interface), `mixxx_harness.host` (launch, plan, dashboard) and
 `mixxx_harness.testing` (throwaway test databases).
 
-**Status: 0.4.0, pre-1.0.** The mod interface may still change. If something gets in the
+**Status: 0.5.0, pre-1.0.** The mod interface may still change. If something gets in the
 way of the mod you're writing, open an issue; changes that would help other mods too get
 made before 1.0.
 
@@ -25,7 +25,7 @@ uses. Any other version can be read but never written (see "What the core promis
 ## Install
 
 ```
-pip install "mixxx-harness[gui] @ git+https://github.com/druppin/mixxx-harness@v0.4.0"
+pip install "mixxx-harness[gui] @ git+https://github.com/druppin/mixxx-harness@v0.5.0"
 ```
 
 Drop `[gui]` if you don't need the dashboard (it pulls in PySide6). Mods pin a tag the same
@@ -60,7 +60,19 @@ a name it can't find falls back by dropping its last `-part`, to `mixxx`.
 Config is optional: `~/.config/mixxx-harness/config.toml` (or `$MIXXX_HARNESS_CONFIG`), with
 `mixxx_db`, `mixxx_cmd`, `state_dir`, `actions_log`, `backups_kept`, `live_mods` (off: `[]`); defaults are in
 `mixxx_harness/host.py`. If a mod fails, Mixxx still starts, and the problem goes to the log
-(`<state_dir>/host.log`) and a desktop notification.
+(`<state_dir>/host.log`) and a desktop notification. To switch a mod off, untick it on the
+dashboard's Harness tab (saved in `<state_dir>/disabled_mods.json`); it isn't even imported
+from the next launch on. A mod that fails to import is skipped with a warning; the others run.
+A live mod you untick stops at its next update, while Mixxx runs. If a mod hangs before Mixxx
+opens, the dashboard's "Cancel launch" button stops that launch (an unfinished write rolls back);
+untick the mod and open Mixxx again.
+
+Updates: if the menu runs the harness from its own uv project (a `pyproject.toml` named
+`mixxx-harness-env` that pins the harness's release tag), the dashboard's "Harness updates"
+box checks GitHub's latest release, shows its notes, and installs it (swaps the tag, runs
+`uv sync`). It refuses while Mixxx or a launch runs. A failed sync puts the old version back;
+"Roll back" returns to the version before the last install. A release reaches the button only
+once it's a GitHub Release, not just a tag.
 
 ## What the core promises
 

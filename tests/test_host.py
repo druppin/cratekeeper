@@ -1,6 +1,8 @@
 import contextlib
 import io
 import os
+import signal
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -73,6 +75,30 @@ class Host(unittest.TestCase):
         self.assertEqual(list(db.crate_members(db.connect(self.cfg.mixxx_db), "Next")), [1])
         self.assertEqual(len(list(self.cfg.backup_dir.iterdir())), 2)  # backups_kept = 2
 
+    def test_disabled_mods_round_trip(self):
+        self.assertEqual(host.disabled(self.cfg), set())
+        host.set_disabled(self.cfg, "a", True)
+        host.set_disabled(self.cfg, "b", True)
+        host.set_disabled(self.cfg, "a", False)
+        self.assertEqual(host.disabled(self.cfg), {"b"})
+        with mock.patch.object(mods, "load", return_value=([], [])) as load:
+            host.launch(self.cfg)
+        load.assert_called_with({"b"})
+
+    def test_cancel_kills_only_a_launch_still_applying_mods(self):
+        stuck = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        self.addCleanup(stuck.kill)
+        self.cfg.state_dir.mkdir(parents=True, exist_ok=True)
+        progress = host.Progress(self.cfg.state_dir / "launch.json")
+        progress.state["pid"] = stuck.pid
+        progress.step(2, "Opening Mixxx")
+        self.assertFalse(host.cancel_launch(self.cfg))  # Mixxx opening: left alone
+        self.assertIsNone(stuck.poll())
+        progress.step(1, "Applying mod changes before Mixxx opens")
+        self.assertTrue(host.cancel_launch(self.cfg))
+        self.assertEqual(stuck.wait(timeout=5), -signal.SIGTERM)
+        self.assertFalse(host.cancel_launch(self.cfg))  # nothing running any more
+
     def test_mixxx_starts_even_if_mods_fail(self):
         with mock.patch.object(mods, "load", side_effect=RuntimeError("broken install")):
             self.assertEqual(host.launch(self.cfg), 0)
@@ -112,12 +138,27 @@ class Host(unittest.TestCase):
         self.assertEqual(self.cfg.mixxx_db.read_bytes(), before)
 
     @unittest.skipIf(QApplication is None, "needs PySide6 (uv sync, dev group)")
+    def test_switch_says_what_it_did(self):
+        from mixxx_harness import dashboard
+        self.cfg.state_dir.mkdir(parents=True, exist_ok=True)
+        self.cfg.live_mods = ("live-one",)
+        say = lambda name, on: dashboard.switch_effect(self.cfg, name, on)
+        self.assertIn("from the next launch", say("x", False))  # no launch running
+        progress = host.Progress(self.cfg.state_dir / "launch.json")
+        progress.step(2, "Opening Mixxx")
+        self.assertEqual(say("x", False), "x is skipped when Mixxx closes.")
+        self.assertIn("stops at its next live update", say("live-one", False))
+        progress.state.pop("sees_switches")  # a launch from a harness older than the switches
+        progress._write()
+        self.assertIn("older harness", say("x", False))
+
+    @unittest.skipIf(QApplication is None, "needs PySide6 (uv sync, dev group)")
     def test_dashboard_shows_launch_progress(self):
         from mixxx_harness import dashboard
         app = QApplication.instance() or QApplication([])
         self.cfg.state_dir.mkdir(parents=True)  # launch_lock() makes it in a real launch
         path = self.cfg.state_dir / "launch.json"
-        p = dashboard.LaunchProgress(path)
+        p = dashboard.LaunchProgress(self.cfg)
         self.assertTrue(p.isHidden())  # no launch running
         progress = host.Progress(path)
         progress.step(1, "Applying mod changes before Mixxx opens")
@@ -126,12 +167,14 @@ class Host(unittest.TestCase):
         self.assertFalse(p.isHidden())
         self.assertIn("step 1 of 3: Applying mod changes", p.label.text())
         self.assertEqual(p.detail.text(), "applied 148 of 298 changes")
+        self.assertFalse(p.cancel.isHidden())  # stuck before Mixxx opens: can be cancelled
         progress.step(2, "Opening Mixxx")
         progress.state["since"] -= dashboard.MIXXX_OPENS_WITHIN
         progress._write()
         p.refresh()
         self.assertEqual(p.label.text(), "Mixxx is running.")
         self.assertTrue(p.bar.isHidden())
+        self.assertTrue(p.cancel.isHidden())
         progress.state["pid"] = 2 ** 22 + 1  # above Linux's pid limit: a launcher that was killed
         progress._write()
         p.refresh()

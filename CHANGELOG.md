@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.5.0 (2026-11-29)
+
+Turning mods off, getting out of a stuck launch, and updating from the dashboard.
+
+- **Mods on/off:** untick a mod on the dashboard's Harness tab and it isn't even imported from
+  then on (`<state_dir>/disabled_mods.json`). A line under the switches says what the switch
+  did right now, and warns when the running Mixxx was started by a harness too old to see it.
+- **A live mod you untick stops** at its next update, while Mixxx runs.
+- **Cancel launch:** while mods are applied before Mixxx opens, a button stops a stuck launch.
+  An unfinished write rolls back; untick the mod and open Mixxx again.
+- **A mod that fails to import** is skipped with a warning; the other mods still run (before,
+  one broken install stopped them all).
+- **Harness updates:** if the harness runs from its own uv project (named `mixxx-harness-env`,
+  pinning a release tag), the dashboard checks GitHub's latest release, shows its notes,
+  installs it, and rolls back to the version before. Refused while Mixxx or a launch runs; a
+  failed install puts the old version back. `$MIXXX_HARNESS_ENV` points it at another
+  environment, for testing the button on a staging copy.
+- Backups are written under a temporary name and renamed when complete, so a stopped launch
+  never leaves a half backup that looks like a real one.
+
 ## 0.4.0 (2026-11-28)
 
 First public release, under the GPL (version 2 or later), the same license as Mixxx.

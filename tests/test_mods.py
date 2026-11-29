@@ -134,6 +134,17 @@ class Mods(unittest.TestCase):
             self.assertEqual(mods.load(), ([m], []))
         eps.assert_called_once_with(group="mixxx_harness.mods")
 
+    def test_load_skips_disabled_and_broken(self):
+        m = FakeMod("s", Owns(), [])
+        good = mock.Mock(load=mock.Mock(return_value=m)); good.name = "s"
+        off = mock.Mock(load=mock.Mock(side_effect=AssertionError("imported a disabled mod"))); off.name = "off"
+        broken = mock.Mock(load=mock.Mock(side_effect=ImportError("nope"))); broken.name = "broken"
+        with mock.patch.object(mods, "entry_points", return_value=[good, off, broken]):
+            found, warnings = mods.load({"off"})
+        self.assertEqual(found, [m])
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("broken", warnings[0])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,12 +12,15 @@ Config: ~/.config/mixxx-harness/config.toml (or $MIXXX_HARNESS_CONFIG); every ke
     actions_log = "<state_dir>/actions.log"
     backups_kept = 20
     live_mods = []                       # mods allowed to write their own crates while Mixxx runs
+
+Mods switched off in the dashboard are listed in <state_dir>/disabled_mods.json (entry-point names).
 """
 import contextlib
 import json
 import logging
 import os
 import shlex
+import signal
 import subprocess
 import time
 import tomllib
@@ -62,6 +65,22 @@ def load_config(path: str | None = None) -> Config:
     )
 
 
+def disabled(cfg: Config) -> set[str]:
+    """Entry-point names of mods switched off in the dashboard. Unreadable file: none off."""
+    try:
+        return set(json.loads((cfg.state_dir / "disabled_mods.json").read_text()))
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
+def set_disabled(cfg: Config, name: str, off: bool) -> None:
+    names = disabled(cfg) - {name} | ({name} if off else set())
+    cfg.state_dir.mkdir(parents=True, exist_ok=True)
+    tmp = cfg.state_dir / "disabled_mods.tmp"
+    tmp.write_text(json.dumps(sorted(names)))
+    os.replace(tmp, cfg.state_dir / "disabled_mods.json")
+
+
 def notify(message: str) -> None:
     """A desktop notification: the host runs from the app menu, with no terminal."""
     if os.name == "nt":
@@ -75,7 +94,7 @@ def notify(message: str) -> None:
 def apply_mods(cfg: Config, when: str) -> None:  # when: "before" or "after" Mixxx
     """Apply every mod's plan. Never raises: Mixxx must start whatever a mod does."""
     try:
-        installed, warnings = mods.load()
+        installed, warnings = mods.load(disabled(cfg))
         planned, more = mods.run(cfg.mixxx_db, installed, cfg.backup_dir, cfg.actions_log, dry_run=False,
                                  when=when, keep=cfg.backups_kept)
     except Exception:
@@ -95,9 +114,9 @@ def start_live(cfg: Config):
     Mixxx is still closed, and a live() thread while it runs. Never raises."""
     import threading
     try:
-        installed, _ = mods.load()
+        installed, _ = mods.load(disabled(cfg))
         live.ensure_crates(cfg.mixxx_db, installed, cfg.live_mods)
-        stop, threads = live.start(cfg.mixxx_db, installed, cfg.live_mods)
+        stop, threads = live.start(cfg.mixxx_db, installed, cfg.live_mods, lambda: disabled(cfg))
         for t in threads:
             log.info("live: started %s", t.name.removeprefix("live-"))
         return stop, threads
@@ -178,7 +197,8 @@ class Progress(logging.Handler):
     def __init__(self, path: Path):
         super().__init__(logging.INFO)
         self.path = path
-        self.state = {"pid": os.getpid()}
+        # sees_switches: this launcher reads the dashboard's on/off switches (v0.5.0+); older ones don't write it
+        self.state = {"pid": os.getpid(), "sees_switches": True}
 
     def step(self, n: int, text: str) -> None:
         self.state.update(step=n, text=text, since=time.time(), detail="")
@@ -209,8 +229,19 @@ def read_progress(path: Path) -> dict | None:
     return state
 
 
+def cancel_launch(cfg: Config) -> bool:
+    """Kill a launch stuck applying mods before Mixxx opens. Safe for the database: an
+    unfinished transaction rolls back. Refused (False) once Mixxx is opening."""
+    s = read_progress(cfg.state_dir / "launch.json")
+    if not s or s.get("step") != 1:
+        return False
+    # shortcut: a launch moving to step 2 in the instant between the read and the kill is still killed (Mixxx, not yet started, then doesn't open). Needs a signal handler in the launcher to close.
+    os.kill(s["pid"], signal.SIGTERM)
+    return True
+
+
 def plan(cfg: Config) -> int:
-    installed, warnings = mods.load()
+    installed, warnings = mods.load(disabled(cfg))
     planned, more = mods.run(cfg.mixxx_db, installed, cfg.backup_dir, cfg.actions_log, dry_run=True)
     for w in warnings + more:
         print(w)

@@ -85,12 +85,14 @@ def backup(src: str | Path, dest: str | Path) -> Path:
     """Consistent copy through SQLite's backup API (safe even if the DB uses a WAL)."""
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    s, d = connect(src), sqlite3.connect(dest)
+    part = dest.with_name(dest.name + ".part")  # renamed when complete: a killed launch leaves no half backup
+    s, d = connect(src), sqlite3.connect(part)
     try:
         s.backup(d)
     finally:
         s.close()
         d.close()
+    os.replace(part, dest)
     return dest
 
 

@@ -18,7 +18,7 @@ Open a pull request that adds one row to the table above. Before you do, check t
 
 - it's a pip package with a `mixxx_harness.mods` entry point (README.md, "Writing a mod");
 - it claims only what it changes in `Owns`, and the row lists that claim;
-- it pins a harness tag (`mixxx-harness @ git+https://github.com/druppin/mixxx-harness@v0.4.0`),
+- it pins a harness tag (`mixxx-harness @ git+https://github.com/druppin/mixxx-harness@v0.5.0`),
   not `main`, and the row says which;
 - it has a GPL-compatible license (the harness is GPL-2.0-or-later);
 - its repo has the `mixxx-harness-mod` topic (repo page, gear icon next to "About"), so it

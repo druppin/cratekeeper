@@ -56,9 +56,19 @@ class Refused(ValueError):
     pass
 
 
-def load() -> tuple[list, list[str]]:
-    """Every installed mod that may run, and a warning for each one skipped."""
-    return vet([ep.load() for ep in entry_points(group=GROUP)])
+def load(disabled=()) -> tuple[list, list[str]]:
+    """Every installed mod that may run, and a warning for each one skipped. `disabled` holds
+    entry-point names the user switched off: those aren't even imported."""
+    found, warnings = [], []
+    for ep in entry_points(group=GROUP):
+        if ep.name in disabled:
+            continue
+        try:
+            found.append(ep.load())
+        except Exception as e:  # one broken install mustn't stop the others
+            warnings.append(f"skipped {ep.name}: failed to load: {e!r}")
+    vetted, more = vet(found)
+    return vetted, warnings + more
 
 
 def _claims(m) -> list[str]:

@@ -32,8 +32,9 @@ def allowed(mod, live_mods) -> bool:
 class LiveWriter:
     """What a live mod gets: read(), and set_crate() on its own named crates only."""
 
-    def __init__(self, db_path: str | Path, mod):
-        self._db_path, self._mod = Path(db_path), mod
+    def __init__(self, db_path: str | Path, mod, switched_off=set):
+        # switched_off() -> names switched off in the dashboard, re-read on every write
+        self._db_path, self._mod, self._switched_off = Path(db_path), mod, switched_off
 
     def read(self) -> sqlite3.Connection:
         """A read-only connection; the mod closes it. timeout=0: a lock skips, never waits."""
@@ -44,6 +45,9 @@ class LiveWriter:
     def set_crate(self, crate: str, track_ids) -> bool:
         """Make `crate` hold exactly `track_ids` (unknown or deleted ids are dropped). True
         if written; False if skipped because the database was busy."""
+        # shortcut: matches the mod's name, so it works when the entry-point name equals it (the documented convention).
+        if self._mod.name in self._switched_off():
+            raise NotAllowed(f"{self._mod.name} was switched off in the dashboard")
         if crate not in self._mod.owns.crates:
             raise NotAllowed(f"{self._mod.name}: crate {crate!r} isn't one it names")
         # timeout=0: never wait on Mixxx. Not db.connect(): that refuses while Mixxx runs,
@@ -96,7 +100,7 @@ def ensure_crates(db_path, mods, live_mods) -> None:
         con.close()
 
 
-def start(db_path, mods, live_mods) -> tuple[threading.Event, list[threading.Thread]]:
+def start(db_path, mods, live_mods, switched_off=set) -> tuple[threading.Event, list[threading.Thread]]:
     """Start each allowed live mod's live() in a thread. Set the event to stop them."""
     stop = threading.Event()
     threads = []
@@ -106,7 +110,9 @@ def start(db_path, mods, live_mods) -> tuple[threading.Event, list[threading.Thr
 
         def body(m=m):
             try:
-                m.live(LiveWriter(db_path, m), stop)
+                m.live(LiveWriter(db_path, m, switched_off), stop)
+            except NotAllowed as e:
+                log.warning("live: %s stopped: %s", m.name, e)
             except Exception:  # a broken live mod mustn't touch Mixxx's session
                 log.exception("live: %s stopped", m.name)
 

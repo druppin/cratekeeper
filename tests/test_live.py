@@ -59,6 +59,15 @@ class Live(unittest.TestCase):
         return sorted(r[0] for r in sqlite3.connect(self.db).execute(
             "SELECT track_id FROM crate_tracks WHERE crate_id = ?", (self.crate,)))
 
+    def test_switched_off_mod_stops_writing(self):
+        off = set()
+        w = live.LiveWriter(self.db, LiveMod(), lambda: off)
+        self.assertTrue(w.set_crate("Suggested next", [2]))
+        off.add("suggest-next")  # unticked in the dashboard while Mixxx runs
+        with self.assertRaises(live.NotAllowed):
+            w.set_crate("Suggested next", [3])
+        self.assertEqual(self.members(), [2])
+
     def test_writes_only_its_own_crates_rows(self):
         before = dump(self.db, skip_crate=self.crate)
         self.assertTrue(self.w.set_crate("Suggested next", [2, 3, 2, 99, 4]))  # 99 unknown, 4 deleted
