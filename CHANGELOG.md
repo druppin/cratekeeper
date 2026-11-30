@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.7.0 (2026-11-29)
+
+Crate and playlist safety, and mod updates.
+
+- **Crate protection and Playlist protection tabs** (built into the harness, not mods). Give
+  any number of crates or playlists a level at once: **restore** (put back if deleted),
+  **stay** (no mod may delete it), **keep** (mods may only add tracks), **freeze** (no mod
+  changes it), **pin** (its track list as pinned is put back every time, even tracks you
+  removed yourself). Playlists: off, restore or pin. Each crate says who controls it: you, or
+  the mod that manages it (and whether it made it); a mod's crates are left to that mod.
+- **Hide a crate:** it disappears from Mixxx until you show it again, and its tracks are kept
+  out of every mod's crates (Suggested next drops them at once, even mid-gig). Mods still see
+  and edit it while Mixxx is closed. Mixxx 2.5.6 ignores `crates.show`, so the harness takes
+  the crate out of the library while Mixxx runs and puts it back, same id, for each pass.
+- **Deleted crates and playlists:** a snapshot after every mod pass notices ones deleted in
+  Mixxx. Protected ones come back by themselves before Mixxx next opens; the rest wait on the
+  tab for 30 days to Restore or Let go. Auto DJ and history playlists are left out. A backup
+  is taken before anything is put back.
+- **Mods can delete their own crates:** `Change("delete_crate", ...)` / `ctx.delete_crate()`,
+  only while Mixxx is closed, only for a crate the mod claims and that `actions.log` shows it
+  created (crate creation is now logged, with the crate's id). Existing crates a mod claims by
+  exact name are adopted once. `Owns(crate_prefixes=...)` claims crates named at run time.
+- **Mod updates:** Check for updates now covers every mod the menu environment pins to a
+  GitHub tag, and Install updates installs them with the harness in one go (one roll back).
+- **docs/SETUP.md:** a step-by-step guide for users: environment, menu entries, mods, updates.
+- `mods.check()`/`Session` refuse writes a protection level forbids; `remove_track` keeps a
+  hidden track in crates at keep or above. Log lines from mods can't span lines.
+
 ## 0.6.0 (2026-11-29)
 
 A clearer Harness tab.
