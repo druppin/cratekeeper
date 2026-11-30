@@ -213,6 +213,13 @@ class Host(unittest.TestCase):
         self.assertEqual(shown(crates), ["_bad rips"])
         crates.show_only.setCurrentText("Protected")
         self.assertEqual(shown(crates), ["Gig", "House"])
+        # A launch pass writing deleted.json reloads an open tab without restarting the dashboard.
+        with mock.patch.object(crates, "isVisible", return_value=True), mock.patch.object(crates, "load") as load:
+            crates.watch()
+            load.assert_not_called()
+            lists.write_json(self.cfg.state_dir / "deleted.json", [])
+            crates.watch()
+            load.assert_called_once()
         crates.show_only.setCurrentText("Managed by mods")
         self.assertEqual(shown(crates), ["~Suggested next"])
         crates.show_only.setCurrentText("All")

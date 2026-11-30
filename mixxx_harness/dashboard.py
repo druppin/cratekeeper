@@ -464,8 +464,27 @@ class ListTab(QWidget):
         layout.addLayout(bar)
         layout.addWidget(self.said)
         self.rows = []
+        # Each launch pass rewrites the snapshot (and deleted.json), so reload when they change.
+        self.seen = self.stamp()
+        self.timer = QTimer(self, interval=2000, timeout=self.watch)
+        self.timer.start()
+
+    def stamp(self):
+        def mtime(name):
+            try:
+                return os.stat(self.cfg.state_dir / name).st_mtime_ns
+            except OSError:
+                return None
+        return mtime("lists.json"), mtime("deleted.json")
+
+    def watch(self):
+        if (now := self.stamp()) != self.seen:
+            self.seen = now
+            if self.isVisible():
+                self.reload_keeping_selection()
 
     def showEvent(self, event):
+        self.seen = self.stamp()
         self.load()
         super().showEvent(event)
 

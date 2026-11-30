@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1 (2026-11-29)
+
+- The Crate protection and Playlist protection tabs refresh by themselves after each launch
+  pass (Mixxx opening or closing), so a crate you deleted in Mixxx shows under **Deleted**
+  without restarting the dashboard.
+
 ## 0.7.0 (2026-11-29)
 
 Crate and playlist safety, and mod updates.
