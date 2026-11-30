@@ -13,6 +13,7 @@ it overlaps.
 | Mod | What it does | Owns | Tested with |
 |-----|--------------|------|-------------|
 | [mixxx-cue-guess](https://github.com/druppin/mixxx-cue-guess) | Guesses hot cues (and intro/outro markers) for tracks that have none, and puts them in a crate for review. Ships a default model; can also learn from your own cues | crate `Cues: review`, `new_cues` | v0.3.0 with harness v0.7.1 |
+| [mixxx-rekordbox-export](https://github.com/druppin/mixxx-rekordbox-export) | Exports your library (or chosen playlists and crates) to a rekordbox.xml for rekordbox to import, after Mixxx closes and from its dashboard tab | nothing (read-only) | v0.1.1 with harness v0.7.1 |
 
 ## Add your mod
 
