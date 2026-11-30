@@ -130,15 +130,17 @@ Nothing goes in the core that isn't one of these.
    manages are left to that mod and can't be changed there, since only it can write to them.
    It also names any `other_crates` mod that can edit your crates.
 
-   **Hide** (crates): takes a crate out of Mixxx until you show it again, and keeps its
-   tracks out of every mod's crates. Mixxx 2.5.6 ignores `crates.show` (see Verified facts),
-   so a hidden crate is parked: at the next pass (Mixxx closed) the harness takes it out of
-   the library, with its tracks, into `<state_dir>/hidden.json`, and Show puts it back with
-   the same id at the pass after. Logged as `harness: hide crate ...` / `show crate ...`.
-   While it's hidden, no mod may write to its name (it would make a new crate; the mod is
-   skipped), and an addition of one of its tracks is left out: in a plan, in a session (the
-   call does nothing), and in a live write, which applies from the moment you click Hide, so
-   Suggested next drops them mid-gig.
+   **Hide** (crates): hides a crate from Mixxx until you show it again, and keeps its tracks
+   out of every mod's crates. Mixxx 2.5.6 ignores `crates.show` (see Verified facts), so the
+   harness parks the crate: out of the library, with its tracks, into
+   `<state_dir>/hidden.json`, whenever Mixxx could see it. During each pass (Mixxx closed) it
+   puts hidden crates back with the same id, so mods see and edit them as usual (cratesync keeps
+   syncing them), then parks them again before Mixxx opens. That costs about 0.01 s and one
+   backup per pass; with `backups_kept` at 20, raise it if you want as many launches of
+   history while something is hidden. Logged once, as `harness: hide crate ...` and `show
+   crate ... again`, not on every pass. An addition of a hidden crate's track to any other
+   crate is left out: in a plan, in a session (the call does nothing), and in a live write,
+   which applies from the moment you click Hide, so Suggested next drops them mid-gig.
 
    Playlists get off, restore or pin (mods can't touch playlists). Anything unprotected that
    gets deleted waits under "Deleted" on its tab for 30 days: Restore or Let go. How: a

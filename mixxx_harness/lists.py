@@ -103,7 +103,8 @@ def restore_crate(con, cid: int, data: dict) -> tuple[int, str, int]:
     taken = con.execute("SELECT 1 FROM crates WHERE id = ?", (cid,)).fetchone()
     new = con.execute("INSERT INTO crates (id, name, show, locked, autodj_source) VALUES (?, ?, ?, ?, ?)",
                       (None if taken else cid, name, data["show"], data["locked"], data["autodj_source"])).lastrowid
-    tracks = [t for t in data["tracks"] if t in _known(con, data["tracks"])]
+    known = _known(con, data["tracks"])
+    tracks = [t for t in data["tracks"] if t in known]
     con.executemany("INSERT OR IGNORE INTO crate_tracks (crate_id, track_id) VALUES (?, ?)", [(new, t) for t in tracks])
     return new, name, len(tracks)
 

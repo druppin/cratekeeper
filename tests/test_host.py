@@ -206,7 +206,7 @@ class Host(unittest.TestCase):
         crates.set_hidden(True)
         self.assertEqual(cell(crates, "_bad rips", "Hidden"), "hides at next launch")
         with mock.patch.object(db, "mixxx_running", return_value=False):
-            host.apply_hidden(self.cfg, "before")
+            host.park_hidden(self.cfg, "before")
         crates.load()
         self.assertEqual(cell(crates, "_bad rips", "Hidden"), "hidden")
         crates.show_only.setCurrentText("Hidden")

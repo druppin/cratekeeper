@@ -66,11 +66,10 @@ class Refused(ValueError):
 
 @dataclass(frozen=True)
 class Hidden:
-    """Crates you hid on the dashboard (host.hidden()): parked out of the library while hidden.
-    `tracks`: their tracks, which no mod may add to any crate (the addition is left out, not
-    refused). `names`: their names, which no mod may write to (it would make a new crate)."""
+    """Crates you hid on the dashboard (host.hidden()). They're in the library during a pass,
+    so mods see and edit them as usual; but `tracks`, theirs, are left out of every addition to
+    a crate (not refused: the mod carries on)."""
     tracks: frozenset[int] = frozenset()
-    names: frozenset[str] = frozenset()
 
 
 def load(disabled=()) -> tuple[list, list[str]]:
@@ -307,8 +306,7 @@ class Session:
         return _may_write_crate(self._mod.owns, crate, self._others, self._prefixed)
 
     def _guard(self, what: str, kind: str, crate: str) -> None:
-        level = "freeze" if crate in self._hidden.names else \
-            next((lv for name, lv in self._protected.values() if name == crate), None)
+        level = next((lv for name, lv in self._protected.values() if name == crate), None)
         if why := _guarded(kind, level):
             raise Refused(f"{what}: crate {crate!r} {why}")
 
@@ -412,8 +410,7 @@ def run(db_path: str | Path, mods: list, backup_dir: str | Path, actions_log: st
                 if left_out:
                     log.info("%s: left out %d addition(s) of tracks in hidden crates", m.name, len(left_out))
                     changes = [c for c in changes if not (c.kind == "add_to_crate" and c.track_id in hidden.tracks)]
-                check(m, changes, others[m.name], prefixed[m.name],
-                      dict(guarded.values()) | {n: "freeze" for n in hidden.names})
+                check(m, changes, others[m.name], prefixed[m.name], dict(guarded.values()))
                 for ch in changes:
                     if ch.kind == "delete_crate":
                         _deletable(m, con, ch.crate, records)
