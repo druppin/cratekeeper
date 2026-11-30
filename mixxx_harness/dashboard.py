@@ -242,9 +242,9 @@ def switch_effect(cfg, name, on) -> str:
 
 
 class Updates(QWidget):
-    """One row: the installed harness, Check for updates, and a quiet roll back link. A newer
-    release's notes and Install appear below it. Only in the menu's harness environment
-    (update.env_dir()); a dev checkout says so."""
+    """One row: the installed harness and GitHub-pinned mods, Check for updates, and a quiet roll back
+    link. Newer releases' notes and one Install for all of them appear below it. Only in the menu's
+    harness environment (update.env_dir()); a dev checkout says so."""
 
     def __init__(self, cfg):
         super().__init__()
@@ -266,9 +266,10 @@ class Updates(QWidget):
         layout.addWidget(self.install, 0, Qt.AlignmentFlag.AlignRight)
         self.notes.hide()
         self.install.hide()
-        self.check.clicked.connect(lambda: self.run(update.latest, self.checked))
-        self.install.clicked.connect(lambda: self.run(lambda: update.install(self.cfg, self.env, self.release["tag"]),
-                                                      self.installed, f"Installing {self.release['tag']}…"))
+        self.check.clicked.connect(lambda: self.run(lambda: update.check(self.env), self.checked))
+        self.install.clicked.connect(lambda: self.run(
+            lambda: update.install(self.cfg, self.env, {p: r["tag"] for p, r in self.found.items()}),
+            self.installed, "Installing updates…"))
         self.back.clicked.connect(lambda: self.run(lambda: update.rollback(self.cfg, self.env), self.installed,
                                                    "Rolling back…"))
         self.timer = QTimer(self, interval=200, timeout=self.poll)
@@ -281,8 +282,9 @@ class Updates(QWidget):
             self.back.hide()
             return
         self.staging = bool(os.environ.get("MIXXX_HARNESS_ENV"))
+        mods = [f"{p} {update.current_tag(self.env, p)}" for p in update.pinned(self.env) if p != update.HARNESS]
         self.status.setText((f"STAGING TEST ({self.env}): " if self.staging else "") +
-                            f"Harness {update.current_tag(self.env)}")
+                            f"Harness {update.current_tag(self.env)}" + (f" · mods: {', '.join(mods)}" if mods else ""))
         prev = update.can_roll_back(self.env)
         self.back.setText(f"roll back to {prev}")
         self.back.setVisible(bool(prev))
@@ -311,18 +313,21 @@ class Updates(QWidget):
             return
         self.then(result)
 
-    def checked(self, release):
-        self.release, now = release, update.current_tag(self.env)
+    def checked(self, result):
+        self.found, failed = result
         self.show_installed()
-        self.notes.setMarkdown(f"## {release['name']}\n\n{release['notes']}\n\n[On GitHub]({release['url']})")
-        self.notes.show()
-        if now and update.newer(release["tag"], now):
-            self.status.setText(f"{self.status.text()} · {release['tag']} is available")
-            self.install.setText(f"Install {release['tag']} (Mixxx must be closed)")
-            self.install.show()
+        self.notes.setMarkdown("\n\n".join(f"## {p}: {r['name']}\n\n{r['notes']}\n\n[On GitHub]({r['url']})"
+                                           for p, r in self.found.items()))
+        self.notes.setVisible(bool(self.found))
+        self.install.setVisible(bool(self.found))
+        if self.found:
+            self.status.setText(f"{self.status.text()} · available: " +
+                                ", ".join(f"{p} {r['tag']}" for p, r in self.found.items()))
+            self.install.setText("Install updates (Mixxx must be closed)")
         else:
-            self.status.setText(f"{self.status.text()} · that's the newest release")
-            self.install.hide()
+            self.status.setText(f"{self.status.text()} · " + ("nothing newer found" if failed else "everything is up to date"))
+        for p, why in failed.items():
+            self.status.setText(f"{self.status.text()}\ncouldn't check {p}: {why}")
 
     def installed(self, _):
         self.install.hide()

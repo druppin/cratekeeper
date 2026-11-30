@@ -26,6 +26,10 @@ uses. Any other version can be read but never written (see "What the core promis
 
 ## Install
 
+**Using mods with Mixxx?** Follow [`docs/SETUP.md`](docs/SETUP.md): it sets up the harness,
+menu entries, mods and one-button updates. What follows is the plain install, for mod authors
+and scripts.
+
 ```
 pip install "mixxx-harness[gui] @ git+https://github.com/druppin/mixxx-harness@v0.6.0"
 ```
@@ -70,11 +74,14 @@ opens, the dashboard's "Cancel launch" button stops that launch (an unfinished w
 untick the mod and open Mixxx again.
 
 Updates: if the menu runs the harness from its own uv project (a `pyproject.toml` named
-`mixxx-harness-env` that pins the harness's release tag), the dashboard's "Harness updates"
-box checks GitHub's latest release, shows its notes, and installs it (swaps the tag, runs
-`uv sync`). It refuses while Mixxx or a launch runs. A failed sync puts the old version back;
-"Roll back" returns to the version before the last install. A release reaches the button only
-once it's a GitHub Release, not just a tag.
+`mixxx-harness-env` that pins the harness's release tag), the dashboard's "Check for updates"
+checks GitHub's latest release of the harness and of every mod pinned the same way
+(`my-mod = { git = "https://github.com/owner/my-mod", tag = "v0.1.0" }` under
+`[tool.uv.sources]`), shows their notes, and installs them all at once (swaps the tags, runs
+`uv sync`). Mods installed from a local path aren't checked; they run what's checked out. It
+refuses while Mixxx or a launch runs. A failed sync puts the old versions back; "Roll back"
+undoes the last install. A release reaches the button only once it's a GitHub Release tagged
+`vX.Y.Z`, not just a tag.
 
 ## What the core promises
 

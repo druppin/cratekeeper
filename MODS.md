@@ -21,6 +21,8 @@ Open a pull request that adds one row to the table above. Before you do, check t
 - it pins a harness tag (`mixxx-harness @ git+https://github.com/druppin/mixxx-harness@v0.6.0`),
   not `main`, and the row says which;
 - it has a GPL-compatible license (the harness is GPL-2.0-or-later);
+- it publishes each version as a GitHub Release tagged `vX.Y.Z`, so the dashboard's
+  "Check for updates" can offer it;
 - its repo has the `mixxx-harness-mod` topic (repo page, gear icon next to "About"), so it
   shows up in the topic listing too.
 
