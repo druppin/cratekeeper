@@ -103,7 +103,9 @@ Nothing goes in the core that isn't one of these.
 4. **Every change has a dry-run** that shows what would change and writes nothing.
    Done for mods: `mods.run(..., dry_run=True)` and `mods.describe()`.
 5. **Destructive actions are logged to `actions.log`.** Done for mods: removals are logged by
-   `mods.run()`.
+   `mods.run()`, and so is every crate the harness creates, with the mod and the crate's id
+   (`suggest-next: create crate '~Suggested next' (id 57)`). That line is the record
+   `delete_crate` checks.
 6. **Queued changes are applied when Mixxx closes.** Done: `host.launch()` applies every
    mod's plan before Mixxx starts and again after it closes.
 7. **Each mod declares what it owns** (crates, fields, track hiding), and the core refuses
@@ -147,7 +149,25 @@ returns the changes (and warnings) without writing; `dry_run=False` applies them
 the harness skips, with a warning, any mods that claim the same crate, field or track hiding,
 any mod with a change outside its claim, and any mod whose `plan()` fails. The rest run. Then it takes a backup, applies each mod in one
 transaction, and logs removals to `actions.log`. Change kinds: `add_to_crate`,
-`remove_from_crate`, `update_metadata`, `remove_track`.
+`remove_from_crate`, `update_metadata`, `remove_track`, `delete_crate`.
+
+**Deleting crates.** `Change("delete_crate", crate="~Suggested next from House")` (or
+`ctx.delete_crate(name, why)` in a session) deletes a crate and its track list, in one
+transaction after the backup, logged as a removal. Only while Mixxx is closed: live writes
+can't. It's refused unless the mod claims the crate *and* `actions.log` shows this mod created
+that very crate (same name, same id). A crate you make by hand, even one with the same name as
+a mod's old one, is never the mod's: `crates.id` is AUTOINCREMENT, so ids are never reused.
+Crates made before harness v0.7.0 have no creation line; at the first run, each existing
+crate a mod claims by exact name is recorded as that mod's (`adopt crate ... (id N)`, once).
+Exact claims only: the mod could already empty such a crate. A crate matched only by a prefix
+is never adopted; delete those by hand in Mixxx.
+
+For crates whose names you don't know in advance, claim a prefix:
+`Owns(crate_prefixes=frozenset({"~Suggested next from "}))` covers every crate whose name
+starts with it, for `add_to_crate`, `remove_from_crate` and `delete_crate` while Mixxx is closed.
+It doesn't grant live writes, and the harness doesn't create those crates at launch. A prefix
+that covers another mod's crate or prefix is a conflict (both mods skipped), and an
+`other_crates` mod loses every crate under another mod's prefix.
 
 `Owns(new_cues=True)` (one mod at most, 2026-11-14: mixxx-cue-guess) lets a session mod add hot
 cues to a track that has none (`ctx.add_hot_cues`, refused if the track has any) and set any

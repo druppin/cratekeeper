@@ -51,13 +51,20 @@ class Live(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         with mock.patch.object(db, "mixxx_running", return_value=False):
-            live.ensure_crates(self.db, [LiveMod()], ["suggest-next"])
+            live.ensure_crates(self.db, [LiveMod()], ["suggest-next"], self.tmp / "actions.log")
         self.crate = sqlite3.connect(self.db).execute("SELECT id FROM crates WHERE name = 'Suggested next'").fetchone()[0]
         self.w = live.LiveWriter(self.db, LiveMod())
 
     def members(self):
         return sorted(r[0] for r in sqlite3.connect(self.db).execute(
             "SELECT track_id FROM crate_tracks WHERE crate_id = ?", (self.crate,)))
+
+    def test_crates_it_creates_are_logged_once(self):
+        log = self.tmp / "actions.log"
+        self.assertIn(f"suggest-next: create crate 'Suggested next' (id {self.crate})", log.read_text())
+        with mock.patch.object(db, "mixxx_running", return_value=False):
+            live.ensure_crates(self.db, [LiveMod()], ["suggest-next"], log)  # exists now: nothing to log
+        self.assertEqual(log.read_text().count("create crate"), 1)
 
     def test_switched_off_mod_stops_writing(self):
         off = set()

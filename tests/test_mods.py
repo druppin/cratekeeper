@@ -50,7 +50,8 @@ class Mods(unittest.TestCase):
         self.assertEqual(list(db.crate_members(con, "Next")), [1])
         self.assertEqual(con.execute("SELECT genre FROM library WHERE id = 1").fetchone()[0], "dnb")
         self.assertEqual(len(list((self.tmp / "bk").iterdir())), 1)
-        self.assertEqual(self.log.read_text().count("\n"), 1)
+        self.assertEqual(self.log.read_text().count("\n"), 2)
+        self.assertIn("s: create crate 'Next' (id 1)", self.log.read_text())
         self.assertIn("s: track 2: hide from the library", self.log.read_text())
 
     def test_a_mod_straying_outside_its_claim_is_skipped(self):
@@ -112,9 +113,10 @@ class Mods(unittest.TestCase):
         real = mods._apply
 
         def boom(con, ch):
-            real(con, ch)
+            out = real(con, ch)
             if ch.crate == "B":
                 raise RuntimeError("partway")
+            return out
 
         with mock.patch.object(mods, "_apply", boom), self.assertRaises(RuntimeError):
             self.run_mods([first, second])
@@ -144,6 +146,114 @@ class Mods(unittest.TestCase):
         self.assertEqual(found, [m])
         self.assertEqual(len(warnings), 1)
         self.assertIn("broken", warnings[0])
+
+
+class CrateRecords(unittest.TestCase):
+    """Crate creation is logged with the crate's id; delete_crate needs that record."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.db = self.tmp / "mixxxdb.sqlite"
+        make_db(self.db, [(str(self.tmp / "a.mp3"), 0), (str(self.tmp / "b.mp3"), 0)], str(self.tmp))
+        patcher = mock.patch.object(db, "mixxx_running", return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.log = self.tmp / "actions.log"
+
+    def run_mods(self, ms, dry_run=False):
+        return mods.run(self.db, ms, self.tmp / "bk", self.log, dry_run=dry_run)
+
+    def crates(self):
+        return {name: cid for cid, name, *_ in db.crates(db.connect(self.db))}
+
+    def make_crate(self, name):  # as if you made it in Mixxx
+        con = db.connect(self.db, write=True)
+        with db.write(con):
+            db.ensure_crate(con, name)
+
+    def test_create_then_delete(self):
+        owns = Owns(crate_prefixes=frozenset({"~From "}))
+        self.run_mods([FakeMod("s", owns, [Change("add_to_crate", 1, crate="~From House"),
+                                           Change("add_to_crate", 2, crate="~From House")])])
+        self.assertIn("s: create crate '~From House' (id 1)", self.log.read_text())
+        self.assertEqual(self.log.read_text().count("create crate"), 1)  # once, not per track
+        self.assertEqual(mods.crate_records(self.log), {"~From House": ("s", 1)})
+        planned, warnings = self.run_mods([FakeMod("s", owns, [Change("delete_crate", crate="~From House")])])
+        self.assertEqual((planned["s"], warnings), (["delete crate '~From House'"], []))
+        self.assertEqual(self.crates(), {})
+        self.assertEqual(db.connect(self.db).execute("SELECT count(*) FROM crate_tracks").fetchone()[0], 0)
+        self.assertIn("s: delete crate '~From House' (id 1, 2 tracks)", self.log.read_text())
+        self.assertEqual(mods.crate_records(self.log), {})
+
+    def test_delete_refused_unless_the_log_shows_this_mod_made_this_crate(self):
+        owns = Owns(crate_prefixes=frozenset({"~From "}))
+        self.make_crate("~From Mine")  # yours, though the mod's prefix covers it
+        self.run_mods([FakeMod("other", Owns(crates=frozenset({"Theirs"})), [Change("add_to_crate", 1, crate="Theirs")])])
+        for crate, why in (("~From Mine", "doesn't show s created it"), ("~From Nothing", "no such crate"),
+                           ("Theirs", "isn't one it owns")):
+            _, warnings = self.run_mods([FakeMod("s", owns, [Change("delete_crate", crate=crate)])])
+            self.assertEqual(len(warnings), 1)
+            self.assertIn(why, warnings[0])
+        _, warnings = self.run_mods([FakeMod("s", owns, [Change("delete_crate", crate="~From Mine")] * 2)])
+        self.assertIn("skipped s", warnings[0])
+        self.assertEqual(set(self.crates()), {"~From Mine", "Theirs"})
+
+    def test_a_crate_made_again_by_hand_is_not_the_mods(self):
+        owns = Owns(crate_prefixes=frozenset({"~From "}))
+        self.run_mods([FakeMod("s", owns, [Change("add_to_crate", 1, crate="~From House")])])
+        con = db.connect(self.db, write=True)
+        with db.write(con):  # you delete it in Mixxx, then make your own with the same name
+            db.delete_crate(con, db.crate_id(con, "~From House"))
+            db.ensure_crate(con, "~From House")
+        _, warnings = self.run_mods([FakeMod("s", owns, [Change("delete_crate", crate="~From House")])])
+        self.assertIn("doesn't show s created it (id 2)", warnings[0])
+        self.assertIn("~From House", self.crates())
+
+    def test_older_crates_claimed_by_exact_name_are_adopted_once(self):
+        self.make_crate("Next")
+        self.make_crate("~From Old")  # prefix only: never adopted
+        owns = Owns(crates=frozenset({"Next"}), crate_prefixes=frozenset({"~From "}))
+        planned, warnings = self.run_mods([FakeMod("s", owns, [Change("delete_crate", crate="Next")])], dry_run=True)
+        self.assertEqual((planned["s"], warnings), (["delete crate 'Next'"], []))
+        self.assertFalse(self.log.exists())  # a dry run logs nothing, adoption included
+        self.run_mods([FakeMod("s", owns, [])])
+        self.run_mods([FakeMod("s", owns, [])])
+        self.assertEqual(self.log.read_text().count("s: adopt crate 'Next' (id 1)"), 1)
+        self.assertEqual(mods.crate_records(self.log), {"Next": ("s", 1)})
+        _, warnings = self.run_mods([FakeMod("s", owns, [Change("delete_crate", crate="~From Old")])])
+        self.assertIn("doesn't show s created it", warnings[0])
+
+    def test_prefix_claims_conflict_like_names(self):
+        pre = FakeMod("pre", Owns(crate_prefixes=frozenset({"~From "})), [])
+        for other in (Owns(crates=frozenset({"~From House"})), Owns(crate_prefixes=frozenset({"~From H"})),
+                      Owns(crate_prefixes=frozenset({"~"}))):
+            vetted, warnings = mods.vet([pre, FakeMod("b", other, [])])
+            self.assertEqual((vetted, len(warnings)), ([], 2))
+        vetted, warnings = mods.vet([FakeMod("x", Owns(crate_prefixes=frozenset({""})), [])])
+        self.assertIn("empty crate prefix", warnings[0])
+        catch_all = FakeMod("all", Owns(other_crates=True), [Change("add_to_crate", 1, crate="~From House")])
+        _, warnings = self.run_mods([pre, catch_all])
+        self.assertIn("isn't one it owns", warnings[0])  # another mod's prefix is off limits to other_crates
+
+    def test_session_delete_and_a_why_that_tries_to_forge_a_record(self):
+        class S:
+            name, version, owns = "s", "0", Owns(crate_prefixes=frozenset({"~From "}))
+
+            def session(self, ctx):
+                with ctx.write():
+                    ctx.add_to_crate("~From A", 1)
+                    ctx.remove_from_crate("~From A", 1, why="x\n2026-01-01T00:00:00 s: create crate '~From B' (id 9)")
+                with ctx.write():
+                    ctx.delete_crate("~From A", why="source unticked")
+
+        self.make_crate("~From B")  # id 1; the mod's crate gets id 2
+        _, warnings = self.run_mods([S()])
+        self.assertEqual(warnings, [])
+        text = self.log.read_text()
+        self.assertIn("s: delete crate '~From A' (id 2, 0 tracks): source unticked", text)
+        self.assertEqual(len(text.splitlines()), 3)
+        self.assertEqual(mods.crate_records(self.log), {})
+        self.assertEqual(set(self.crates()), {"~From B"})
 
 
 if __name__ == "__main__":

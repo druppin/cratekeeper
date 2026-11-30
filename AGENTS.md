@@ -33,7 +33,10 @@ the harness. The harness refuses anything outside what a mod claims.
 Every mod has `name`, `version`, `owns` (`mods.Owns`) and one of:
 
 - `plan(con) -> list[Change]`: read-only planning; the harness applies the changes.
-  Kinds: `add_to_crate`, `remove_from_crate`, `update_metadata`, `remove_track`.
+  Kinds: `add_to_crate`, `remove_from_crate`, `update_metadata`, `remove_track`, `delete_crate`.
+  `delete_crate` works only on a crate the mod claims and that `actions.log` shows the harness
+  created for it (README, "Deleting crates"). For crates named at run time, claim a prefix:
+  `Owns(crate_prefixes=...)`, never live.
 - `session(ctx)`: for read, decide, write, read again. Read via `ctx.con`; write inside
   `with ctx.write():` through `ctx` methods (see `mods.Session` in `mixxx_harness/mods.py`).
 - Optional `live(writer, stop)`: runs in a thread while Mixxx runs;

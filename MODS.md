@@ -6,7 +6,9 @@ GitHub.
 
 The "Owns" column matters: `tracks`, `new_cues` and `other_crates` can be claimed by one
 installed mod at most. If two installed mods claim the same one, the harness skips both
-(with a warning), so check this column before installing a mod alongside others.
+(with a warning), so check this column before installing a mod alongside others. A crate
+prefix (`~Suggested next from `) conflicts the same way with any other mod's crate or prefix
+it overlaps.
 
 | Mod | What it does | Owns | Tested with |
 |-----|--------------|------|-------------|

@@ -84,20 +84,26 @@ class LiveWriter:
             con.close()
 
 
-def ensure_crates(db_path, mods, live_mods) -> None:
+def ensure_crates(db_path, mods, live_mods, actions_log) -> None:
     """Before Mixxx starts (Mixxx closed): create every allowed live mod's named crates, so
-    live writes only ever touch crate_tracks."""
+    live writes only ever touch crate_tracks. Each crate created is logged to actions.log."""
+    from mixxx_harness.mods import created_line, log_action
     live = [m for m in mods if allowed(m, live_mods)]
     if not live:
         return
     con = db.connect(db_path, write=True)
+    made = []
     try:
         with db.write(con):
             for m in live:
-                for crate in m.owns.crates:
-                    db.ensure_crate(con, crate)
+                for crate in sorted(m.owns.crates):
+                    cid, created = db.ensure_crate(con, crate)
+                    if created:
+                        made.append((m.name, created_line(crate, cid)))
     finally:
         con.close()
+    for name, line in made:  # after the commit: a rolled-back crate is never recorded
+        log_action(actions_log, name, line)
 
 
 def start(db_path, mods, live_mods, switched_off=set) -> tuple[threading.Event, list[threading.Thread]]:

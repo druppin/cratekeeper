@@ -195,14 +195,29 @@ def all_locations(con) -> list[tuple[int, str]]:
 
 # --- writes (call inside `with write(con):`) ----------------------------------
 
-def ensure_crate(con, name: str) -> int:
-    con.execute("INSERT OR IGNORE INTO crates (name) VALUES (?)", (name,))
-    return con.execute("SELECT id FROM crates WHERE name = ?", (name,)).fetchone()[0]
+def crate_id(con, name: str) -> int | None:
+    row = con.execute("SELECT id FROM crates WHERE name = ?", (name,)).fetchone()
+    return row[0] if row else None
 
 
-def add_to_crate(con, crate: str, tid: int) -> None:
-    con.execute("INSERT OR IGNORE INTO crate_tracks (crate_id, track_id) VALUES (?, ?)",
-                (ensure_crate(con, crate), tid))
+def ensure_crate(con, name: str) -> tuple[int, bool]:
+    """(the crate's id, True if this call created it)."""
+    created = con.execute("INSERT OR IGNORE INTO crates (name) VALUES (?)", (name,)).rowcount == 1
+    return crate_id(con, name), created
+
+
+def add_to_crate(con, crate: str, tid: int) -> int | None:
+    """Returns the crate's id if this call had to create it, else None."""
+    cid, created = ensure_crate(con, crate)
+    con.execute("INSERT OR IGNORE INTO crate_tracks (crate_id, track_id) VALUES (?, ?)", (cid, tid))
+    return cid if created else None
+
+
+def delete_crate(con, cid: int) -> int:
+    """Delete a crate: its crate_tracks rows, then the crates row. Returns how many tracks it held."""
+    n = con.execute("DELETE FROM crate_tracks WHERE crate_id = ?", (cid,)).rowcount
+    con.execute("DELETE FROM crates WHERE id = ?", (cid,))
+    return n
 
 
 def remove_from_crate(con, crate: str, tid: int) -> None:

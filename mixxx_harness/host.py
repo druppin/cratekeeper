@@ -115,7 +115,7 @@ def start_live(cfg: Config):
     import threading
     try:
         installed, _ = mods.load(disabled(cfg))
-        live.ensure_crates(cfg.mixxx_db, installed, cfg.live_mods)
+        live.ensure_crates(cfg.mixxx_db, installed, cfg.live_mods, cfg.actions_log)
         stop, threads = live.start(cfg.mixxx_db, installed, cfg.live_mods, lambda: disabled(cfg))
         for t in threads:
             log.info("live: started %s", t.name.removeprefix("live-"))
