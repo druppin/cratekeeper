@@ -150,6 +150,52 @@ class Hiding(Library):
     """Hidden from Mixxx only: parked while Mixxx could see it, back in the library for the mods
     during each pass; its tracks kept out of every mod's additions."""
 
+    def setUp(self):
+        super().setUp()
+        self.installed = []
+        patcher = mock.patch.object(host.mods, "load", side_effect=lambda *a: (self.installed, []))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_maintenance_shows_everything_performance_hides_again(self):
+        from mixxx_harness.mods import Owns
+
+        class Gig:
+            name, version, owns = "gig", "0", Owns()
+
+            def performance_hide(self, con):
+                return ["House"], ["Set"]
+
+        self.installed = [Gig()]
+        host.set_hidden(self.cfg, [10], True)
+        host.set_protection(self.cfg, "playlists", 20, "restore", created="d")
+        for _ in self.passes():
+            pass
+        s = self.snap()
+        self.assertEqual((sorted(s["crates"]), sorted(s["playlists"])), (["12"], []))  # Gig, House and Set out
+        self.assertEqual(host.hidden(self.cfg)["by_mods"], {"crates": {11: "gig"}, "playlists": {20: "gig"}})
+        self.assertIn("hide playlist 'Set' (id 20, 2 tracks) for gig", self.cfg.actions_log.read_text())
+        self.sql("INSERT INTO Playlists (id, name, position, hidden, date_created) VALUES (20, 'New', 3, 0, 'n')")
+        host.set_mode(self.cfg, "maintenance")
+        with closing(db.connect(self.db)) as con:
+            self.assertEqual(host.hidden_tracks(self.cfg, con), set())  # your hidden crates' tracks count again
+        for _ in self.passes():
+            pass
+        s = self.snap()
+        self.assertEqual(sorted(s["crates"]), ["10", "11", "12"])
+        self.assertEqual(s["crates"]["10"]["tracks"], [1, 2])
+        sets = [i for i, p in s["playlists"].items() if p["name"] == "Set"]
+        self.assertEqual((len(sets), s["playlists"][sets[0]]["tracks"]), (1, [[3, 1, "x"], [1, 2, "y"]]))
+        self.assertEqual(host.protection(self.cfg)["playlists"],  # Mixxx gave id 20 away: protection followed
+                         {int(sets[0]): {"level": "restore", "date_created": "d"}})
+        self.assertEqual(host.deleted(self.cfg), [])  # never mistaken for a deletion
+        self.assertIn("show playlist 'Set' again", self.cfg.actions_log.read_text())
+        host.set_mode(self.cfg, "performance")
+        for _ in self.passes():
+            pass
+        self.assertEqual(sorted(self.snap()["crates"]), ["12"])
+        self.assertEqual([p["name"] for p in self.snap()["playlists"].values()], ["New"])
+
     def passes(self, n=1):  # what a launch does around the mods, minus Mixxx
         for _ in range(n):
             host.guard_lists(self.cfg, "before")
@@ -178,7 +224,8 @@ class Hiding(Library):
             pass
         self.assertEqual(self.snap()["crates"]["10"],
                          {"name": "Gig", "show": 1, "locked": 1, "autodj_source": 0, "tracks": [1, 2]})
-        self.assertEqual(host.hidden(self.cfg), {"want": set(), "parked": {}, "visiting": set()})
+        h = host.hidden(self.cfg)
+        self.assertEqual((h["want"], h["parked"], h["visiting"]), (set(), {}, set()))
         self.assertEqual(self.cfg.actions_log.read_text().count("show crate 'Gig' again (id 10, 2 tracks)"), 1)
         self.assertEqual(host.protected(self.cfg), {10: "keep"})  # by id: the same crate throughout
 

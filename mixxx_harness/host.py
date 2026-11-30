@@ -14,7 +14,7 @@ Config: ~/.config/mixxx-harness/config.toml (or $MIXXX_HARNESS_CONFIG); every ke
     live_mods = []                       # mods allowed to write their own crates while Mixxx runs
 
 Mods switched off in the dashboard are listed in <state_dir>/disabled_mods.json (entry-point names).
-Protection levels set there are in <state_dir>/protection.json; hidden crates in hidden.json (out of the library only while Mixxx can see it); the last snapshot of crates and
+Protection levels set there are in <state_dir>/protection.json; the mode (performance or maintenance) in mode.json; hidden crates and playlists in hidden.json (out of the library only while Mixxx can see it, in performance mode); the last snapshot of crates and
 playlists in lists.json; deletions waiting on you in deleted.json (lists.py).
 """
 import contextlib
@@ -183,24 +183,54 @@ def _restore(cfg: Config, auto: list, pins: list, prot: dict) -> list[str]:
     return lines
 
 
+MODES = ("performance", "maintenance")
+
+
+def mode(cfg: Config) -> str:
+    """performance: what you hid and what mods ask to hide are out of Mixxx; maintenance: Mixxx
+    sees everything. Set on the dashboard; takes effect at the next pass. Unreadable: performance."""
+    try:
+        m = lists.read_json(cfg.state_dir / "mode.json", "performance")
+    except ValueError:
+        m = None
+    return m if m in MODES else "performance"
+
+
+def set_mode(cfg: Config, m: str) -> None:
+    if m not in MODES:
+        raise ValueError(f"no mode {m!r}")
+    lists.write_json(cfg.state_dir / "mode.json", m)
+
+
+# Per kind: the hidden.json keys for parked items and ones back for this pass, and how to park and restore one.
+_HIDING = {"crates": ("parked", "visiting", lists.park_crate, lists.restore_crate),
+           "playlists": ("playlists_parked", "playlists_visiting", lists.park_playlist, lists.restore_playlist)}
+
+
 def hidden(cfg: Config) -> dict:
-    """{"want": {crate ids you hid}, "parked": {id: what restore_crate() needs}, "visiting": {ids}}.
-    Hidden from Mixxx only: each pass (Mixxx closed) puts hidden crates back for the mods
-    (unpark_hidden, "visiting"), then parks them again before Mixxx can see them (park_hidden).
-    A damaged file raises: parked crates live in it."""
+    """{"want": {crate ids you hid}, "parked": {id: what restore_crate() needs}, "visiting": {ids},
+    "playlists_parked", "playlists_visiting": the same for playlists (only mods hide those),
+    "by_mods": {"crates"|"playlists": {id: mod}} what mods asked to hide at the last pass}.
+    Hidden from Mixxx only, in performance mode: each pass (Mixxx closed) puts hidden ones back
+    for the mods (unpark_hidden, "visiting"), then parks them again before Mixxx can see them
+    (park_hidden). A damaged file raises: parked crates and playlists live in it."""
     path = cfg.state_dir / "hidden.json"
     raw = lists.read_json(path, {})
     try:
         return {"want": {int(i) for i in raw.get("want", [])},
-                "parked": {int(i): d for i, d in raw.get("parked", {}).items()},
-                "visiting": {int(i) for i in raw.get("visiting", [])}}
+                **{k: {int(i): d for i, d in raw.get(k, {}).items()} for k in ("parked", "playlists_parked")},
+                **{k: {int(i) for i in raw.get(k, [])} for k in ("visiting", "playlists_visiting")},
+                "by_mods": {k: {int(i): n for i, n in raw.get("by_mods", {}).get(k, {}).items()}
+                            for k in ("crates", "playlists")}}
     except (TypeError, ValueError, AttributeError):
         raise ValueError(f"{path}: damaged. Hidden crates are kept in it: don't delete it; see the backups") from None
 
 
 def _save_hidden(cfg: Config, h: dict) -> None:
-    lists.write_json(cfg.state_dir / "hidden.json", {"want": sorted(h["want"]), "visiting": sorted(h["visiting"]),
-                                                     "parked": {str(i): d for i, d in h["parked"].items()}})
+    lists.write_json(cfg.state_dir / "hidden.json", {
+        "want": sorted(h["want"]), "visiting": sorted(h["visiting"]), "playlists_visiting": sorted(h["playlists_visiting"]),
+        **{k: {str(i): d for i, d in h[k].items()} for k in ("parked", "playlists_parked")},
+        "by_mods": {k: {str(i): n for i, n in v.items()} for k, v in h["by_mods"].items()}})
 
 
 def set_hidden(cfg: Config, ids, on: bool) -> None:
@@ -211,7 +241,9 @@ def set_hidden(cfg: Config, ids, on: bool) -> None:
 
 
 def hidden_tracks(cfg: Config, con) -> set[int]:
-    """Tracks in crates you hid, parked or not: no mod may add them to a crate."""
+    """Tracks in crates you hid, parked or not: no mod may add them to a crate. None in maintenance mode."""
+    if mode(cfg) != "performance":
+        return set()
     h = hidden(cfg)
     out = {t for i, d in h["parked"].items() if i in h["want"] for t in d["tracks"]}
     for cid in h["want"] - set(h["parked"]):
@@ -224,65 +256,110 @@ def mod_hidden(cfg: Config) -> mods.Hidden:
         return mods.Hidden(frozenset(hidden_tracks(cfg, con)))
 
 
+def _present(con) -> dict:
+    """{"crates"|"playlists": {id: {"name", "count", "date_created"}}}: crates, and your playlists (hidden = 0)."""
+    return {"crates": {i: {"name": n, "count": c} for i, n, _, c in db.crates(con)},
+            "playlists": {r[0]: {"name": r[1], "count": r[2], "date_created": r[3]} for r in con.execute(
+                "SELECT p.id, p.name, (SELECT count(*) FROM PlaylistTracks t WHERE t.playlist_id = p.id), "
+                "p.date_created FROM Playlists p WHERE p.hidden = 0")}}
+
+
+def mod_hides(cfg: Config, con, present: dict) -> dict:
+    """{"crates"|"playlists": {id: mod}}: what each mod's optional performance_hide(con) -> (crate
+    names, playlist names) asks to hide. A live mod's own crates are never hidden (it writes them
+    while Mixxx runs). A mod whose call fails is left out, with a log line."""
+    installed, _ = mods.load(disabled(cfg))
+    live_crates = {c for m in installed if live.allowed(m, cfg.live_mods) for c in m.owns.crates}
+    out = {"crates": {}, "playlists": {}}
+    for m in installed:
+        if not hasattr(m, "performance_hide"):
+            continue
+        try:
+            crates, playlists = m.performance_hide(con)
+            asked = {"crates": set(crates) - live_crates, "playlists": set(playlists)}
+        except Exception:
+            log.exception("%s: performance_hide() failed; nothing of its hidden", m.name)
+            continue
+        for kind, names in asked.items():
+            for i, item in present[kind].items():
+                if item["name"] in names:
+                    out[kind].setdefault(i, m.name)
+    return out
+
+
 def unpark_hidden(cfg: Config, when: str) -> None:
-    """Start of a pass (Mixxx closed): put every parked crate back, so mods see and edit hidden
-    crates as usual. Ones you still hide are "visiting" and go back out in park_hidden(); ones
-    you showed again stay. Backs up first. Never raises."""
+    """Start of a pass (Mixxx closed): put every parked crate and playlist back, so mods see and
+    edit them as usual. They're "visiting": park_hidden() takes out the ones still hidden and
+    logs the rest as shown again. Backs up first. Never raises."""
     try:
         h = hidden(cfg)
         with closing(db.connect(cfg.mixxx_db)) as con:
-            present = {cid for cid, *_ in db.crates(con)}
-        for cid in [i for i in h["parked"] if i in present]:  # a crash after putting it back: it's back
-            del h["parked"][cid]
-        if not h["parked"]:
+            present = _present(con)
+        for kind, (pk, *_) in _HIDING.items():  # a crash after putting it back: it's back
+            for i in [i for i, d in h[pk].items() if lists.same(kind, d, present[kind].get(i))]:
+                del h[pk][i]
+                h[_HIDING[kind][1]].add(i)
+        if not (h["parked"] or h["playlists_parked"]):
             _save_hidden(cfg, h)
             return
         db.backup_kept(cfg.mixxx_db, cfg.backup_dir, f"{when}-hidden", cfg.backups_kept)
-        lines = []
+        moved = []
         with closing(db.connect(cfg.mixxx_db, write=True)) as con, db.write(con):
-            for cid, data in sorted(h["parked"].items()):
-                new, name, n = lists.restore_crate(con, cid, data)
-                if cid in h["want"]:
-                    h["visiting"].add(new)
-                else:
-                    lines.append(f"show crate {name!r} again (id {new}, {n} tracks)")
-        h["parked"] = {}
+            for kind, (pk, vk, _, restore) in _HIDING.items():
+                for i, data in sorted(h[pk].items()):
+                    new = restore(con, i, data)[0]
+                    h[vk].add(new)
+                    if new != i:  # a playlist whose id Mixxx gave to a new one meanwhile
+                        moved.append((kind, i, new, data))
+                h[pk] = {}
         _save_hidden(cfg, h)
-        for line in lines:
-            mods.log_action(cfg.actions_log, "harness", line)
-            log.info("%s Mixxx: %s", when, line)
+        prot = protection(cfg)
+        for kind, old, new, data in moved:  # protection follows it to its new id
+            e = prot[kind].get(old)
+            if e and lists.same(kind, e, data):
+                set_protection(cfg, kind, old, "off")
+                set_protection(cfg, kind, new, e["level"], e.get("tracks"), e.get("date_created"))
     except Exception:
         log.exception("%s Mixxx: putting hidden crates back for the mods failed", when)
         notify("Putting hidden crates back failed; see the harness log.")
 
 
 def park_hidden(cfg: Config, when: str) -> None:
-    """End of a pass, before Mixxx can open: take every crate you hide out of the library. The
-    file is written before the database commits, so a parked crate is never only in a
-    transaction. A crate hidden for the first time gets a backup first and a log line."""
+    """End of a pass, before Mixxx can open: in performance mode, take every crate you hide and
+    every crate and playlist a mod asks to hide out of the library; in maintenance mode, none.
+    The file is written before the database commits, so a parked one is never only in a
+    transaction. One hidden for the first time gets a backup first and a log line; one back
+    for good, a log line."""
     try:
         h = hidden(cfg)
+        perf = mode(cfg) == "performance"
         with closing(db.connect(cfg.mixxx_db)) as con:
-            present = {cid for cid, *_ in db.crates(con)}
-        park = sorted(h["want"] & present)
-        if park:
-            first = [cid for cid in park if cid not in h["visiting"]]
-            if first:
-                db.backup_kept(cfg.mixxx_db, cfg.backup_dir, f"{when}-hide", cfg.backups_kept)
-            lines = []
+            present = _present(con)
+            h["by_mods"] = mod_hides(cfg, con, present) if perf else {"crates": {}, "playlists": {}}
+        park = {k: ((h["want"] if perf and k == "crates" else set()) | set(h["by_mods"][k])) & set(present[k])
+                for k in _HIDING}
+        lines = [f"show {k[:-1]} {present[k][i]['name']!r} again (id {i}, {present[k][i]['count']} tracks)"
+                 for k, (_, vk, *_) in _HIDING.items() for i in sorted(h[vk] & set(present[k]) - park[k])]
+        first = {k: park[k] - h[_HIDING[k][1]] for k in _HIDING}
+        if any(first.values()):
+            db.backup_kept(cfg.mixxx_db, cfg.backup_dir, f"{when}-hide", cfg.backups_kept)
+        if any(park.values()):
             with closing(db.connect(cfg.mixxx_db, write=True)) as con, db.write(con):
-                for cid in park:
-                    h["parked"][cid] = data = lists.park_crate(con, cid)
-                    if cid in first:
-                        lines.append(f"hide crate {data['name']!r} (id {cid}, {len(data['tracks'])} tracks)")
-                h["visiting"] = set()
+                for kind, (pk, vk, park_one, _) in _HIDING.items():
+                    for i in sorted(park[kind]):
+                        h[pk][i] = data = park_one(con, i)
+                        if i in first[kind]:
+                            by = h["by_mods"][kind].get(i)
+                            lines.append(f"hide {kind[:-1]} {data['name']!r} (id {i}, {len(data['tracks'])} tracks)"
+                                         + (f" for {by}" if by else ""))
+                    h[vk] = set()
                 _save_hidden(cfg, h)  # before the commit
-            for line in lines:
-                mods.log_action(cfg.actions_log, "harness", line)
-                log.info("%s Mixxx: %s", when, line)
-        elif h["visiting"]:
-            h["visiting"] = set()
+        else:
+            h["visiting"], h["playlists_visiting"] = set(), set()
             _save_hidden(cfg, h)
+        for line in lines:
+            mods.log_action(cfg.actions_log, "harness", line)
+            log.info("%s Mixxx: %s", when, line)
     except Exception:
         log.exception("%s Mixxx: hiding crates failed", when)
         notify("Hiding crates failed; see the harness log.")

@@ -49,6 +49,8 @@ Every mod has `name`, `version`, `owns` (`mods.Owns`) and one of:
 - Optional `live(writer, stop)`: runs in a thread while Mixxx runs;
   `writer.set_crate(name, track_ids)`; loop until `stop.is_set()`.
 - Optional `page()`: a PySide6 widget for the dashboard.
+- Optional `performance_hide(con) -> (crate names, playlist names)`: kept out of Mixxx in
+  performance mode, shown in maintenance mode (the user switches on the dashboard).
 
 Publish it:
 

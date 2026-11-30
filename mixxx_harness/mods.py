@@ -14,6 +14,9 @@ It has `name`, `version`, `owns` (an Owns), and one of:
   through ctx's methods, each checked against what it owns; any other write is refused by
   SQLite itself. In a dry run every transaction is rolled back and ctx.dry_run is true.
 
+Optional: `performance_hide(con) -> (crate names, playlist names)`: what to keep out of Mixxx
+in performance mode (host.park_hidden); maintenance mode shows everything.
+
 Before any write, a backup. Removals go to actions.log, and so does every crate the harness
 creates, with the mod and the crate's id: that line is what later lets the mod delete it. Two mods may not claim the same
 thing ("one writer per thing"): both are skipped with a warning, and every other mod still
@@ -121,8 +124,8 @@ def vet(mods: list) -> tuple[list, list[str]]:
         bad = m.owns.fields - db.METADATA_FIELDS
         if bad:
             why.setdefault(m.name, []).append(f"claims fields that aren't editable: {sorted(bad)}")
-        if not (hasattr(m, "plan") or hasattr(m, "session") or hasattr(m, "live")):
-            why.setdefault(m.name, []).append("has neither plan(), session() nor live()")
+        if not any(hasattr(m, f) for f in ("plan", "session", "live", "performance_hide")):
+            why.setdefault(m.name, []).append("has neither plan(), session(), live() nor performance_hide()")
         if m.owns.live and not m.owns.crates:
             why.setdefault(m.name, []).append("asks for live writes but names no crates")
     return [m for m in mods if m.name not in why], [f"skipped {n}: {'; '.join(r)}" for n, r in sorted(why.items())]

@@ -231,7 +231,7 @@ class Sessions(unittest.TestCase):
             self.assertEqual((ok, len(warnings)), ([], 2))
         ok, warnings = mods.vet([type("Nothing", (), {"name": "n", "version": "0", "owns": Owns()})()])
         self.assertEqual(ok, [])
-        self.assertIn("neither plan(), session() nor live()", warnings[0])
+        self.assertIn("neither plan(), session(), live() nor performance_hide()", warnings[0])
 
 
 if __name__ == "__main__":

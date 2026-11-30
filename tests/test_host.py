@@ -209,6 +209,13 @@ class Host(unittest.TestCase):
             host.park_hidden(self.cfg, "before")
         crates.load()
         self.assertEqual(cell(crates, "_bad rips", "Hidden"), "hidden")
+        switch = dashboard.ModeSwitch(self.cfg)  # maintenance shows it again at the next pass
+        switch.set_mode(host.MODES.index("maintenance"))
+        self.assertEqual(host.mode(self.cfg), "maintenance")
+        crates.load()
+        self.assertEqual(cell(crates, "_bad rips", "Hidden"), "back at next launch")
+        switch.set_mode(host.MODES.index("performance"))
+        crates.load()
         crates.show_only.setCurrentText("Hidden")
         self.assertEqual(shown(crates), ["_bad rips"])
         crates.show_only.setCurrentText("Protected")

@@ -165,6 +165,38 @@ class StatusLine(QWidget):
         self.detail.setText(detail)
 
 
+class ModeSwitch(QWidget):
+    """Performance or maintenance mode (host.mode), like a DJ app's modes."""
+
+    ABOUT = {"performance": "Crates you hid, and crates and playlists mods ask to hide, are out of Mixxx.",
+             "maintenance": "Mixxx shows everything: nothing is hidden."}
+
+    def __init__(self, cfg):
+        super().__init__()
+        self.cfg = cfg
+        self.pick = QComboBox()
+        self.pick.setAccessibleName("Mode")
+        self.pick.addItems([m.capitalize() for m in host.MODES])
+        self.pick.setCurrentIndex(host.MODES.index(host.mode(cfg)))
+        self.pick.activated.connect(self.set_mode)
+        self.said = plain(self.ABOUT[host.mode(cfg)])
+        self.said.setWordWrap(True)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(QLabel("Mode:"))
+        row.addWidget(self.pick)
+        row.addWidget(self.said, 1)
+
+    def set_mode(self, n):
+        m = host.MODES[n]
+        try:
+            host.set_mode(self.cfg, m)
+        except Exception as e:
+            self.said.setText(f"Couldn't save: {e}")
+            return
+        self.said.setText(f"{self.ABOUT[m]} From when Mixxx next opens, or closes if it's open now.")
+
+
 class ModList(QGroupBox):
     """One row per mod: its switch, name and version, what it is, what it claims, its state.
     Unticking one stops the harness loading it; the line below says what that did right now."""
@@ -374,7 +406,7 @@ class ListTab(QWidget):
     changed here. Re-read each time the tab is shown."""
 
     FILTERS = {"crates": ["All", "Yours", "Managed by mods", "Protected", "Hidden"],
-               "playlists": ["All", "Protected"]}
+               "playlists": ["All", "Protected", "Hidden"]}
 
     def __init__(self, cfg, kind, installed=()):
         super().__init__()
@@ -388,7 +420,8 @@ class ListTab(QWidget):
         built_in.setStyleSheet("color: palette(placeholder-text);")
         about = QLabel(ABOUT[kind] + (" <b>Hide</b> takes a crate out of Mixxx until you show it again, and "
                                       "keeps its tracks out of every mod's crates (Suggested next too)."
-                                      if crates else ""))
+                                      if crates else "") +
+                      " In performance mode (Harness tab), mods may hide some from Mixxx; maintenance mode shows all.")
         about.setWordWrap(True)
         self.find = QLineEdit(placeholderText=f"Find a {kind[:-1]}", clearButtonEnabled=True)
         self.find.textChanged.connect(self.filter)
@@ -420,8 +453,7 @@ class ListTab(QWidget):
         box.addLayout(buttons)
         self.gone_box.hide()
 
-        self.columns = ["Name", "Tracks"] + (["Who controls it"] if crates else []) + ["Protection"] + \
-            (["Hidden"] if crates else [])
+        self.columns = ["Name", "Tracks"] + (["Who controls it"] if crates else []) + ["Protection", "Hidden"]
         self.table = QTableWidget(0, len(self.columns))
         self.table.setHorizontalHeaderLabels(self.columns)
         self.table.setAccessibleName(kind.capitalize())
@@ -503,7 +535,7 @@ class ListTab(QWidget):
         crates = self.kind == "crates"
         try:
             prot, waiting = host.protection(self.cfg)[self.kind], host.deleted(self.cfg)
-            hid = host.hidden(self.cfg) if crates else {"want": set(), "parked": {}}
+            hid, perf = host.hidden(self.cfg), host.mode(self.cfg) == "performance"
             records = mods.crate_records(self.cfg.actions_log) if crates else {}
             con = db.connect(self.cfg.mixxx_db)
             try:
@@ -515,22 +547,28 @@ class ListTab(QWidget):
                 con.close()
         except Exception as e:  # unreadable library or settings: say so, keep the window
             self.said.setText(f"Can't show {self.kind}: {e}")
-            prot, waiting, hid, records, found = {}, [], {"want": set(), "parked": {}}, {}, []
+            prot, waiting, records, found, perf = {}, [], {}, [], True
+            hid = {"want": set(), "parked": {}, "playlists_parked": {}, "by_mods": {"crates": {}, "playlists": {}}}
         present = {i for i, *_ in found}
-        found += [(i, d["name"], len(d["tracks"])) for i, d in hid["parked"].items() if i not in present]
+        parked_now = hid["parked" if crates else "playlists_parked"]
+        by = hid["by_mods"][self.kind]
+        found += [(i, d["name"], len(d["tracks"])) for i, d in parked_now.items() if i not in present]
         found.sort(key=lambda r: r[1].casefold())
         self.rows = []
         for i, name, count in found:
             managers, who = self.control(name, records) if crates else ([], "")
-            parked, want = i in hid["parked"] and i not in present, i in hid["want"]
-            state = ("hidden" if want else "back at next launch") if parked else ("hides at next launch" if want else "")
+            parked, want = i in parked_now and i not in present, crates and i in hid["want"]
+            hides = perf and (want or i in by)
+            state = ("hidden" if hides else "back at next launch") if parked else \
+                ("hides at next launch" if hides else "hidden in performance mode" if want else "")
+            if hides and i in by:
+                state += f" (asked by {by[i]})"
             level = prot.get(i, {}).get("level", "off")
             self.rows.append({"id": i, "name": name, "count": count, "managers": managers, "who": who,
                               "level": f"by {', '.join(managers)}" if managers else level, "hidden": state})
         self.table.setRowCount(len(self.rows))
         for r, row in enumerate(self.rows):
-            cells = [row["name"], str(row["count"])] + ([row["who"]] if crates else []) + [row["level"]] + \
-                ([row["hidden"]] if crates else [])
+            cells = [row["name"], str(row["count"])] + ([row["who"]] if crates else []) + [row["level"], row["hidden"]]
             for c, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 if row["managers"]:
@@ -590,14 +628,14 @@ class ListTab(QWidget):
         rows, note = self._yours(self.selected())
         self.level.setCurrentIndex(0)
         try:
-            h = host.hidden(self.cfg) if self.kind == "crates" else {"parked": {}}
+            h = host.hidden(self.cfg)["parked" if self.kind == "crates" else "playlists_parked"]
             con = db.connect(self.cfg.mixxx_db)
             try:
                 for row in rows:  # pin keeps each one's track list as it is now
                     i, crates = row["id"], self.kind == "crates"
-                    tracks = None if level != "pin" else h["parked"][i]["tracks"] if i in h["parked"] else \
+                    tracks = None if level != "pin" else h[i]["tracks"] if i in h else \
                         lists.crate_tracks(con, i) if crates else lists.playlist_tracks(con, i)
-                    created = None if crates else \
+                    created = None if crates else h[i]["date_created"] if i in h else \
                         con.execute("SELECT date_created FROM Playlists WHERE id = ?", (i,)).fetchone()[0]
                     host.set_protection(self.cfg, self.kind, i, level, tracks, created)
             finally:
@@ -652,6 +690,7 @@ class Dashboard(QTabWidget):
         layout = QVBoxLayout(home)
         layout.setSpacing(12)
         layout.addWidget(StatusLine(cfg))
+        layout.addWidget(ModeSwitch(cfg))
         layout.addWidget(LaunchProgress(cfg))
         layout.addWidget(ModList(cfg, installed, warnings))
         layout.addStretch()

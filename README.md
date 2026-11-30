@@ -142,6 +142,13 @@ Nothing goes in the core that isn't one of these.
    crate is left out: in a plan, in a session (the call does nothing), and in a live write,
    which applies from the moment you click Hide, so Suggested next drops them mid-gig.
 
+   **Modes** (Harness tab): in **performance** mode (the default) the crates you hid are out of
+   Mixxx, and so are the crates and playlists mods ask to hide (`performance_hide()`, see
+   "Writing a mod"), parked the same way; playlists by `date_created` too, and protection
+   follows one whose id Mixxx gave away meanwhile. **Maintenance** mode shows everything, and
+   your hidden crates' tracks count for additions again. A switch takes effect at the next
+   pass, when Mixxx next opens or closes. Kept in `<state_dir>/mode.json`.
+
    Playlists get off, restore or pin (mods can't touch playlists). Anything unprotected that
    gets deleted waits under "Deleted" on its tab for 30 days: Restore or Let go. How: a
    snapshot of crates and playlists after each mod pass (`<state_dir>/lists.json`), compared
@@ -191,6 +198,12 @@ the harness skips, with a warning, any mods that claim the same crate, field or 
 any mod with a change outside its claim, and any mod whose `plan()` fails. The rest run. Then it takes a backup, applies each mod in one
 transaction, and logs removals to `actions.log`. Change kinds: `add_to_crate`,
 `remove_from_crate`, `update_metadata`, `remove_track`, `delete_crate`.
+
+**Hiding in performance mode.** An optional `performance_hide(con) -> (crate names, playlist
+names)` (read-only `con`, called at the end of each pass) names crates and playlists to keep out
+of Mixxx in performance mode; maintenance mode shows them. Nothing to claim: hiding is undone by a
+switch of mode, and mods still see and edit them during each pass. A live mod's own crates are
+never hidden. Names that match nothing are ignored.
 
 **Deleting crates.** `Change("delete_crate", crate="~Suggested next from House")` (or
 `ctx.delete_crate(name, why)` in a session) deletes a crate and its track list, in one

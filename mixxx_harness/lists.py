@@ -132,6 +132,17 @@ def park_crate(con, cid: int) -> dict:
     return data
 
 
+def park_playlist(con, pid: int) -> dict:
+    """Take a playlist out of the library (performance mode) and return what restore_playlist() needs."""
+    row = con.execute("SELECT name, position, date_created, date_modified, locked FROM Playlists WHERE id = ?",
+                      (pid,)).fetchone()
+    data = {"name": row[0], "position": row[1], "date_created": row[2], "date_modified": row[3], "locked": row[4],
+            "tracks": playlist_tracks(con, pid)}
+    con.execute("DELETE FROM PlaylistTracks WHERE playlist_id = ?", (pid,))
+    con.execute("DELETE FROM Playlists WHERE id = ?", (pid,))
+    return data
+
+
 def pin_crate(con, cid: int, tracks: list[int]) -> tuple[int, int]:
     """Make the crate hold exactly `tracks` (those still in the library). Returns (put back, taken out)."""
     want, have = set(tracks) & _known(con, tracks), set(crate_tracks(con, cid))
