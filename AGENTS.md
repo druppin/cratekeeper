@@ -24,6 +24,8 @@ the harness. The harness refuses anything outside what a mod claims.
   `stay` no deleting; at `keep` no removing, deleting or live rewriting; at `freeze` or `pin`
   no change at all.
   Expect those writes to be refused; don't retry them. Never write to playlists.
+  Tracks in crates the user hid are left out of every addition (yours included, silently);
+  don't work around that.
 - **Claim exactly what you change** in `Owns`. A change outside the claim makes the harness
   skip your whole mod. `other_crates`, `tracks` and `new_cues` may be claimed by one mod at
   most, so don't claim them unless you need them.

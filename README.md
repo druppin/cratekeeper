@@ -69,8 +69,8 @@ Config is optional: `~/.config/mixxx-harness/config.toml` (or `$MIXXX_HARNESS_CO
 (`<state_dir>/host.log`) and a desktop notification. To switch a mod off, untick it on the
 dashboard's Harness tab (saved in `<state_dir>/disabled_mods.json`); it isn't even imported
 from the next launch on. A mod that fails to import is skipped with a warning; the others run.
-A live mod you untick stops at its next update, while Mixxx runs. The "Crates & playlists" tab
-sets protection levels and lists deleted crates and playlists to restore; see promise 8. If a mod hangs before Mixxx
+A live mod you untick stops at its next update, while Mixxx runs. The "Crate protection"
+and "Playlist protection" tabs (built in, not mods) set protection levels and list deleted ones to restore; see promise 8. If a mod hangs before Mixxx
 opens, the dashboard's "Cancel launch" button stops that launch (an unfinished write rolls back);
 untick the mod and open Mixxx again.
 
@@ -113,8 +113,8 @@ Nothing goes in the core that isn't one of these.
    its writes outside that: "one writer per thing", enforced. Done: `mods.Owns`,
    `mods.vet()` (a conflict skips the mods
    involved, with a warning; the rest run), `mods.check()`.
-8. **Crates and playlists you protect stay.** On the dashboard's "Crates & playlists" tab each
-   one gets a level, each including the ones before it:
+8. **Crates and playlists you protect stay.** On the dashboard's "Crate protection" and
+   "Playlist protection" tabs each one gets a level, each including the ones before it:
    - **restore**: if it's deleted (in Mixxx, or outside the harness), it's put back with its tracks
      before Mixxx next opens, or right after it closes. Logged as `harness: restore crate ...`.
    - **stay** (crates): no mod may delete it; tracks can still be added and removed, by you
@@ -125,8 +125,23 @@ Nothing goes in the core that isn't one of these.
    - **pin**: its track list as it was when you pinned it is put back every time, even tracks you
      removed in Mixxx yourself, and tracks added are taken out. Lower the level to change it.
 
+   Select any number of rows to change them at once. Each crate says who controls it: you, or
+   the mod that manages it (and whether that mod made it, from `actions.log`); crates a mod
+   manages are left to that mod and can't be changed there, since only it can write to them.
+   It also names any `other_crates` mod that can edit your crates.
+
+   **Hide** (crates): takes a crate out of Mixxx until you show it again, and keeps its
+   tracks out of every mod's crates. Mixxx 2.5.6 ignores `crates.show` (see Verified facts),
+   so a hidden crate is parked: at the next pass (Mixxx closed) the harness takes it out of
+   the library, with its tracks, into `<state_dir>/hidden.json`, and Show puts it back with
+   the same id at the pass after. Logged as `harness: hide crate ...` / `show crate ...`.
+   While it's hidden, no mod may write to its name (it would make a new crate; the mod is
+   skipped), and an addition of one of its tracks is left out: in a plan, in a session (the
+   call does nothing), and in a live write, which applies from the moment you click Hide, so
+   Suggested next drops them mid-gig.
+
    Playlists get off, restore or pin (mods can't touch playlists). Anything unprotected that
-   gets deleted waits under "Deleted" on that tab for 30 days: Restore or Let go. How: a
+   gets deleted waits under "Deleted" on its tab for 30 days: Restore or Let go. How: a
    snapshot of crates and playlists after each mod pass (`<state_dir>/lists.json`), compared
    before the next pass, so a mod's own `delete_crate` never looks like a deletion. Auto DJ
    (`hidden = 1`) and history playlists (`hidden = 2`, which Mixxx prunes itself) are left out.
@@ -240,6 +255,8 @@ each checked against what the mod owns: crate membership (`add_to_crate`, `remov
   playlist apart from a later one that reused its id (`Playlists.id` has no AUTOINCREMENT).
   `mixxx.cfg` has `history_min_tracks_to_keep`: Mixxx prunes short history playlists itself.
   `crates.id` is AUTOINCREMENT (`sqlite_sequence` row `crates`), so crate ids are never reused.
+- **`crates.show` does nothing** (2026-11-29, dev launch of Mixxx 2.5.6): a crate with
+  `show = 0` still appears in the sidebar, and Mixxx leaves the value as it is on close.
 - **Cue positions** are samples across all channels (a stereo frame is 2), and can be
   fractional. Hot cues Mixxx writes are type 1 with length 0.
 - **BPM lock**: `library.bpm_lock = 1` is what Mixxx's lock button writes (2026-11-14). Beat

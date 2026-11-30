@@ -155,40 +155,87 @@ class Host(unittest.TestCase):
                 host.protected(self.cfg)  # the pass stops: protection never silently off
 
     @unittest.skipIf(QApplication is None, "needs PySide6 (uv sync, dev group)")
-    def test_crates_and_playlists_tab(self):
-        from mixxx_harness import dashboard
+    def test_crates_and_playlists_tabs(self):
+        from mixxx_harness import dashboard, lists
         app = QApplication.instance() or QApplication([])
         con = db.connect(self.cfg.mixxx_db, write=True)
         with mock.patch.object(db, "mixxx_running", return_value=False), db.write(con):
-            for name in ("House", "Gig", "~Suggested next"):
+            for name in ("House", "Gig", "_bad rips", "~Suggested next"):
                 db.add_to_crate(con, name, 1)
             con.execute("INSERT INTO Playlists (id, name, position, hidden, date_created) VALUES (5, 'Set', 1, 0, 'd'),"
                         " (6, 'Auto DJ', 0, 1, 'e')")
             con.execute("INSERT INTO PlaylistTracks (playlist_id, track_id, position) VALUES (5, 1, 1)")
         con.close()
-        gig = db.crate_id(db.connect(self.cfg.mixxx_db), "Gig")
-        host.set_protection(self.cfg, "crates", gig, "keep")
-        tab = dashboard.CratesAndPlaylists(self.cfg, [FakeMod("sn", Owns(crate_prefixes=frozenset({"~"})), [])])
-        tab.load()
-        rows = {tab.table.item(r, 0).text(): r for r in range(tab.table.rowCount())}
-        self.assertEqual(list(rows), ["Gig", "House", "~Suggested next  · managed by sn", "Set"])  # no Auto DJ
-        level = lambda name: tab.table.cellWidget(rows[name], 3)
-        self.assertEqual(level("Gig").currentText(), "keep")
-        self.assertEqual([level("Set").itemText(i) for i in range(level("Set").count())], ["off", "restore", "pin"])
-        level("House").setCurrentText("pin")
-        self.assertEqual(host.protection(self.cfg)["crates"][db.crate_id(db.connect(self.cfg.mixxx_db), "House")],
-                         {"level": "pin", "tracks": [1]})
-        self.assertIn("House: pin", tab.said.text())
-        level("Set").setCurrentText("pin")
-        self.assertEqual(host.protection(self.cfg)["playlists"][5]["tracks"], [[1, 1, None]])
-        tab.find.setText("hou")
-        self.assertEqual([n for n, r in rows.items() if not tab.table.isRowHidden(r)], ["House"])
-        tab.find.setText("")
-        level("Gig").setCurrentText("off")
-        tab.only.setChecked(True)
-        self.assertEqual([n for n, r in rows.items() if not tab.table.isRowHidden(r)], ["House", "Set"])
-        self.assertTrue(tab.gone_box.isHidden())  # nothing deleted
-        tab.close()
+        cid = lambda name: db.crate_id(db.connect(self.cfg.mixxx_db), name)
+        self.cfg.actions_log.parent.mkdir(parents=True, exist_ok=True)
+        mods.log_action(self.cfg.actions_log, "sn", f"create crate '~Suggested next' (id {cid('~Suggested next')})")
+        installed = [FakeMod("sn", Owns(crate_prefixes=frozenset({"~"})), []), FakeMod("cs", Owns(other_crates=True), [])]
+        crates, playlists = dashboard.ListTab(self.cfg, "crates", installed), dashboard.ListTab(self.cfg, "playlists")
+        for tab in (crates, playlists):
+            tab.load()
+        col = lambda tab, name: {tab.table.horizontalHeaderItem(c).text(): c for c in range(tab.table.columnCount())}[name]
+        cell = lambda tab, row, name: tab.table.item([r["name"] for r in tab.rows].index(row), col(tab, name)).text()
+        shown = lambda tab: [r["name"] for n, r in enumerate(tab.rows) if not tab.table.isRowHidden(n)]
+
+        def select(tab, *names):
+            tab.table.clearSelection()
+            for name in names:
+                tab.table.selectionModel().select(tab.table.model().index([r["name"] for r in tab.rows].index(name), 0),
+                                                  tab.table.selectionModel().SelectionFlag.Select |
+                                                  tab.table.selectionModel().SelectionFlag.Rows)
+
+        self.assertEqual(shown(crates), ["_bad rips", "Gig", "House", "~Suggested next"])
+        self.assertEqual(shown(playlists), ["Set"])  # no Auto DJ
+        self.assertEqual(cell(crates, "~Suggested next", "Who controls it"), "sn (made it)")
+        self.assertEqual(cell(crates, "~Suggested next", "Protection"), "by sn")
+        self.assertEqual(cell(crates, "House", "Who controls it"), "you · cs can edit")
+        # Several at once; a mod's crate in the selection is left alone.
+        select(crates, "Gig", "House", "~Suggested next")
+        self.assertEqual(crates.count.text(), "3 selected:")
+        crates.set_level("keep")
+        self.assertEqual(host.protected(self.cfg), {cid("Gig"): "keep", cid("House"): "keep"})
+        self.assertIn("2 crates set to keep", crates.said.text())
+        self.assertIn("Left 1 managed by mods alone", crates.said.text())
+        self.assertEqual(cell(crates, "House", "Protection"), "keep")
+        self.assertEqual(len(crates.selected()), 3)  # the selection survives the change
+        select(crates, "House")
+        crates.set_level("pin")
+        self.assertEqual(host.protection(self.cfg)["crates"][cid("House")], {"level": "pin", "tracks": [1]})
+        # Hide: waits for the next pass, then the crate is parked but still listed.
+        select(crates, "_bad rips")
+        crates.set_hidden(True)
+        self.assertEqual(cell(crates, "_bad rips", "Hidden"), "hides at next launch")
+        with mock.patch.object(db, "mixxx_running", return_value=False):
+            host.apply_hidden(self.cfg, "before")
+        crates.load()
+        self.assertEqual(cell(crates, "_bad rips", "Hidden"), "hidden")
+        crates.show_only.setCurrentText("Hidden")
+        self.assertEqual(shown(crates), ["_bad rips"])
+        crates.show_only.setCurrentText("Protected")
+        self.assertEqual(shown(crates), ["Gig", "House"])
+        crates.show_only.setCurrentText("Managed by mods")
+        self.assertEqual(shown(crates), ["~Suggested next"])
+        crates.show_only.setCurrentText("All")
+        crates.find.setText("hou")
+        crates.select_shown()
+        self.assertEqual([r["name"] for r in crates.selected()], ["House"])
+        # Playlists: levels for several at once, by id and date_created.
+        select(playlists, "Set")
+        playlists.set_level("pin")
+        self.assertEqual(host.protection(self.cfg)["playlists"][5], {"level": "pin", "tracks": [[1, 1, None]],
+                                                                     "date_created": "d"})
+        # Deleted waits behind a button, per kind.
+        self.assertFalse(crates.deleted_btn.isEnabled())
+        lists.remember_deleted(self.cfg.state_dir / "deleted.json", [
+            ("playlist", 9, {"name": "Old set", "tracks": []}), ("crate", 8, {"name": "Old crate", "tracks": []})])
+        crates.load()
+        self.assertEqual(crates.deleted_btn.text(), "Deleted (1)")
+        crates.deleted_btn.setChecked(True)
+        crates.gone.setCurrentRow(0)
+        crates.act(host.let_go)
+        self.assertEqual([e["data"]["name"] for e in host.deleted(self.cfg)], ["Old set"])
+        for tab in (crates, playlists):
+            tab.close()
         app.processEvents()
 
     @unittest.skipIf(QApplication is None, "needs PySide6 (uv sync, dev group)")
@@ -272,14 +319,14 @@ class Host(unittest.TestCase):
         ms = [FakeMod("good", Owns(crates=frozenset({"Next"})), [], page=lambda: QLabel("hello")),
               FakeMod("bad", Owns(), [], page=broken), FakeMod("plain", Owns(), [])]
         w = dashboard.Dashboard(self.cfg, ms, ["skipped x: test"])
-        self.assertEqual([w.tabText(i) for i in range(w.count())], ["Harness", "Crates & playlists", "good", "bad"])
+        self.assertEqual([w.tabText(i) for i in range(w.count())], ["Harness", "Crate protection", "Playlist protection", "good", "bad"])
         home = " | ".join(l.text() for l in w.widget(0).findChildren(QLabel))
         self.assertIn("Mixxx is closed — safe to launch", home)
         self.assertIn("schema 39", home)
         self.assertIn("<b>good</b>", home)
         self.assertIn("1 crate", home)
         self.assertIn("skipped x: test", home)  # not about an installed mod: shown under the list
-        self.assertIn("failed to open", w.widget(3).text())
+        self.assertIn("failed to open", w.widget(4).text())
         w.close()
         app.processEvents()
 

@@ -14,7 +14,7 @@ Config: ~/.config/mixxx-harness/config.toml (or $MIXXX_HARNESS_CONFIG); every ke
     live_mods = []                       # mods allowed to write their own crates while Mixxx runs
 
 Mods switched off in the dashboard are listed in <state_dir>/disabled_mods.json (entry-point names).
-Protection levels set there are in <state_dir>/protection.json; the last snapshot of crates and
+Protection levels set there are in <state_dir>/protection.json; hidden crates in hidden.json; the last snapshot of crates and
 playlists in lists.json; deletions waiting on you in deleted.json (lists.py).
 """
 import contextlib
@@ -183,6 +183,83 @@ def _restore(cfg: Config, auto: list, pins: list, prot: dict) -> list[str]:
     return lines
 
 
+def hidden(cfg: Config) -> dict:
+    """{"want": {crate ids you hid}, "parked": {id: what restore_crate() needs}}. A crate is
+    parked (out of the library) from the first pass after you hide it until the first pass after
+    you show it again. A damaged file raises: parked crates live in it."""
+    path = cfg.state_dir / "hidden.json"
+    raw = lists.read_json(path, {"want": [], "parked": {}})
+    try:
+        return {"want": {int(i) for i in raw["want"]}, "parked": {int(i): d for i, d in raw["parked"].items()}}
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise ValueError(f"{path}: damaged. Hidden crates are kept in it: don't delete it; see the backups") from None
+
+
+def _save_hidden(cfg: Config, h: dict) -> None:
+    lists.write_json(cfg.state_dir / "hidden.json",
+                     {"want": sorted(h["want"]), "parked": {str(i): d for i, d in h["parked"].items()}})
+
+
+def set_hidden(cfg: Config, ids, on: bool) -> None:
+    """Hide or show crates (dashboard). Takes effect at the next pass: when Mixxx next opens or closes."""
+    h = hidden(cfg)
+    h["want"] = h["want"] | set(ids) if on else h["want"] - set(ids)
+    _save_hidden(cfg, h)
+
+
+def hidden_tracks(cfg: Config, con) -> set[int]:
+    """Tracks in crates you hid, parked or not yet: no mod may add them to a crate."""
+    h = hidden(cfg)
+    out = {t for d in h["parked"].values() for t in d["tracks"]}
+    for cid in h["want"] - set(h["parked"]):
+        out |= set(lists.crate_tracks(con, cid))
+    return out
+
+
+def mod_hidden(cfg: Config) -> mods.Hidden:
+    h = hidden(cfg)
+    with closing(db.connect(cfg.mixxx_db)) as con:
+        tracks = hidden_tracks(cfg, con)
+    return mods.Hidden(frozenset(tracks), frozenset(d["name"] for d in h["parked"].values()))
+
+
+def apply_hidden(cfg: Config, when: str) -> None:
+    """Mixxx closed: park crates you hid, put back ones you showed. The file is written before
+    the database (a parked crate is never only in a transaction), and a parked id found in the
+    library again (a crash between the two) is simply taken as not parked. Never raises."""
+    try:
+        h = hidden(cfg)
+        with closing(db.connect(cfg.mixxx_db)) as con:
+            present = {cid for cid, *_ in db.crates(con)}
+        for cid in [i for i in h["parked"] if i in present]:
+            del h["parked"][cid]
+        park = sorted(h["want"] & present)
+        unpark = sorted(set(h["parked"]) - h["want"])
+        if not (park or unpark):
+            return
+        db.backup_kept(cfg.mixxx_db, cfg.backup_dir, f"{when}-hide", cfg.backups_kept)
+        lines = []
+        with closing(db.connect(cfg.mixxx_db, write=True)) as con:
+            with db.write(con):
+                for cid in park:
+                    h["parked"][cid] = data = lists.park_crate(con, cid)
+                    lines.append(f"hide crate {data['name']!r} (id {cid}, {len(data['tracks'])} tracks)")
+                _save_hidden(cfg, h)  # before the commit
+            with db.write(con):
+                for cid in unpark:
+                    new, name, n = lists.restore_crate(con, cid, h["parked"][cid])
+                    lines.append(f"show crate {name!r} again (id {new}, {n} tracks)")
+            for cid in unpark:
+                del h["parked"][cid]
+            _save_hidden(cfg, h)
+        for line in lines:
+            mods.log_action(cfg.actions_log, "harness", line)
+            log.info("%s Mixxx: %s", when, line)
+    except Exception:
+        log.exception("%s Mixxx: hiding or showing crates failed", when)
+        notify("Hiding or showing crates failed; see the harness log.")
+
+
 def take_snapshot(cfg: Config) -> None:
     """After a mod pass: what the next guard_lists() compares against. Never raises."""
     try:
@@ -233,7 +310,7 @@ def apply_mods(cfg: Config, when: str) -> None:  # when: "before" or "after" Mix
     try:
         installed, warnings = mods.load(disabled(cfg))
         planned, more = mods.run(cfg.mixxx_db, installed, cfg.backup_dir, cfg.actions_log, dry_run=False,
-                                 when=when, keep=cfg.backups_kept, protected=protected(cfg))
+                                 when=when, keep=cfg.backups_kept, protected=protected(cfg), hidden=mod_hidden(cfg))
     except Exception:
         log.exception("%s Mixxx: applying mods failed", when)
         notify("Mod changes failed; see the harness log.")
@@ -253,7 +330,8 @@ def start_live(cfg: Config):
     try:
         installed, _ = mods.load(disabled(cfg))
         live.ensure_crates(cfg.mixxx_db, installed, cfg.live_mods, cfg.actions_log)
-        stop, threads = live.start(cfg.mixxx_db, installed, cfg.live_mods, lambda: disabled(cfg), lambda: protected(cfg))
+        stop, threads = live.start(cfg.mixxx_db, installed, cfg.live_mods, lambda: disabled(cfg), lambda: protected(cfg),
+                                   lambda con: hidden_tracks(cfg, con))
         for t in threads:
             log.info("live: started %s", t.name.removeprefix("live-"))
         return stop, threads
@@ -307,6 +385,7 @@ def _launch(cfg: Config) -> int:
     try:
         progress.step(1, "Applying mod changes before Mixxx opens")
         guard_lists(cfg, "before")  # deletions since the last snapshot: Mixxx run without the harness
+        apply_hidden(cfg, "before")
         apply_mods(cfg, "before")  # backs up first whenever a mod may write
         take_snapshot(cfg)
         progress.step(2, "Opening Mixxx")
@@ -320,6 +399,7 @@ def _launch(cfg: Config) -> int:
         log.info("Mixxx exited with %s", code)
         progress.step(3, "Applying mod changes after Mixxx closed")
         guard_lists(cfg, "after")  # deleted in Mixxx this session
+        apply_hidden(cfg, "after")
         apply_mods(cfg, "after")
         take_snapshot(cfg)
     finally:
@@ -384,7 +464,7 @@ def cancel_launch(cfg: Config) -> bool:
 def plan(cfg: Config) -> int:
     installed, warnings = mods.load(disabled(cfg))
     planned, more = mods.run(cfg.mixxx_db, installed, cfg.backup_dir, cfg.actions_log, dry_run=True,
-                             protected=protected(cfg))
+                             protected=protected(cfg), hidden=mod_hidden(cfg))
     for w in warnings + more:
         print(w)
     if not installed:

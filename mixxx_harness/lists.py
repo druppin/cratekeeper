@@ -121,6 +121,16 @@ def restore_playlist(con, pid: int, data: dict) -> tuple[int, str, int]:
     return new, name, len(rows)
 
 
+def park_crate(con, cid: int) -> dict:
+    """Take a crate out of the library (hidden on the dashboard) and return what restore_crate()
+    needs to put it back. Mixxx 2.5.6 ignores crates.show, so taking it out is the only hiding."""
+    row = con.execute("SELECT name, show, locked, autodj_source FROM crates WHERE id = ?", (cid,)).fetchone()
+    data = {"name": row[0], "show": row[1], "locked": row[2], "autodj_source": row[3], "tracks": crate_tracks(con, cid)}
+    con.execute("DELETE FROM crate_tracks WHERE crate_id = ?", (cid,))
+    con.execute("DELETE FROM crates WHERE id = ?", (cid,))
+    return data
+
+
 def pin_crate(con, cid: int, tracks: list[int]) -> tuple[int, int]:
     """Make the crate hold exactly `tracks` (those still in the library). Returns (put back, taken out)."""
     want, have = set(tracks) & _known(con, tracks), set(crate_tracks(con, cid))

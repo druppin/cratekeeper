@@ -33,10 +33,12 @@ def allowed(mod, live_mods) -> bool:
 class LiveWriter:
     """What a live mod gets: read(), and set_crate() on its own named crates only."""
 
-    def __init__(self, db_path: str | Path, mod, switched_off=set, protected=dict):
+    def __init__(self, db_path: str | Path, mod, switched_off=set, protected=dict, hidden=lambda con: set()):
         # switched_off() -> names switched off in the dashboard; protected() -> {crate id: level}
-        # set there (lists.LEVELS). Both re-read on every write.
+        # set there (lists.LEVELS); hidden(con) -> ids of tracks in crates you hid, left out of
+        # every write (they apply mid-gig). All re-read on every write.
         self._db_path, self._mod, self._switched_off, self._protected = Path(db_path), mod, switched_off, protected
+        self._hidden = hidden
         self._warned = set()
 
     def read(self) -> sqlite3.Connection:
@@ -70,7 +72,8 @@ class LiveWriter:
                     self._warned.add(crate)
                     log.warning("live: %s may not rewrite crate %r: you protected it", self._mod.name, crate)
                 return True
-            ids = list(dict.fromkeys(int(t) for t in track_ids))
+            hidden = self._hidden(con)
+            ids = [t for t in dict.fromkeys(int(t) for t in track_ids) if t not in hidden]
             con.execute("BEGIN IMMEDIATE")
             try:
                 known = {r[0] for r in con.execute(
@@ -116,7 +119,7 @@ def ensure_crates(db_path, mods, live_mods, actions_log) -> None:
         log_action(actions_log, name, line)
 
 
-def start(db_path, mods, live_mods, switched_off=set, protected=dict) -> tuple[threading.Event, list[threading.Thread]]:
+def start(db_path, mods, live_mods, switched_off=set, protected=dict, hidden=lambda con: set()) -> tuple[threading.Event, list[threading.Thread]]:
     """Start each allowed live mod's live() in a thread. Set the event to stop them."""
     stop = threading.Event()
     threads = []
@@ -126,7 +129,7 @@ def start(db_path, mods, live_mods, switched_off=set, protected=dict) -> tuple[t
 
         def body(m=m):
             try:
-                m.live(LiveWriter(db_path, m, switched_off, protected), stop)
+                m.live(LiveWriter(db_path, m, switched_off, protected, hidden), stop)
             except NotAllowed as e:
                 log.warning("live: %s stopped: %s", m.name, e)
             except Exception:  # a broken live mod mustn't touch Mixxx's session

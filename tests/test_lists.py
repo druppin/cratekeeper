@@ -9,8 +9,8 @@ from mixxx_harness import db, host, lists
 from mixxx_harness.testing import make_db
 
 
-class Lists(unittest.TestCase):
-    """Snapshots, deletions noticed, protected ones put back, pinned track lists kept."""
+class Library(unittest.TestCase):
+    """A test library with crates 10 Gig (1, 2), 11 House (3), 12 Old (4) and playlist 20 Set."""
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -41,6 +41,10 @@ class Lists(unittest.TestCase):
     def snap(self):
         with closing(db.connect(self.db)) as con:
             return lists.snapshot(con)
+
+
+class Lists(Library):
+    """Snapshots, deletions noticed, protected ones put back, pinned track lists kept."""
 
     def test_snapshot_leaves_out_auto_dj_and_history(self):
         s = self.snap()
@@ -127,15 +131,100 @@ class Lists(unittest.TestCase):
 
     def test_launch_order(self):
         calls = []
-        for name in ("guard_lists", "apply_mods", "take_snapshot"):
+        for name in ("guard_lists", "apply_hidden", "apply_mods", "take_snapshot"):
             patcher = mock.patch.object(host, name, side_effect=lambda *a, n=name: calls.append((n, a[-1] if n != "take_snapshot" else "")))
             patcher.start()
             self.addCleanup(patcher.stop)
         with mock.patch.object(host, "start_live", return_value=(mock.Mock(), [])), \
                 mock.patch.object(host.subprocess, "run", return_value=mock.Mock(returncode=0)):
             host._launch(self.cfg)
-        self.assertEqual(calls, [("guard_lists", "before"), ("apply_mods", "before"), ("take_snapshot", ""),
-                                 ("guard_lists", "after"), ("apply_mods", "after"), ("take_snapshot", "")])
+        self.assertEqual(calls, [("guard_lists", "before"), ("apply_hidden", "before"), ("apply_mods", "before"),
+                                 ("take_snapshot", ""), ("guard_lists", "after"), ("apply_hidden", "after"),
+                                 ("apply_mods", "after"), ("take_snapshot", "")])
+
+
+class Hiding(Library):
+    """Hidden crates are parked out of the library, and their tracks kept out of mod crates."""
+
+    def test_hide_parks_and_show_puts_back_with_the_same_id(self):
+        host.set_protection(self.cfg, "crates", 10, "keep")
+        host.set_hidden(self.cfg, [10], True)
+        self.assertEqual(self.snap()["crates"]["10"]["tracks"], [1, 2])  # nothing happens until a pass
+        host.apply_hidden(self.cfg, "before")
+        self.assertNotIn("10", self.snap()["crates"])
+        self.assertEqual(host.hidden(self.cfg)["parked"][10]["tracks"], [1, 2])
+        self.assertIn("harness: hide crate 'Gig' (id 10, 2 tracks)", self.cfg.actions_log.read_text())
+        host.take_snapshot(self.cfg)
+        host.guard_lists(self.cfg, "after")  # parked is not deleted: nothing to restore, nothing waiting
+        self.assertEqual((host.deleted(self.cfg), "10" in self.snap()["crates"]), ([], False))
+        host.apply_hidden(self.cfg, "after")  # still hidden: stays parked
+        host.set_hidden(self.cfg, [10], False)
+        host.apply_hidden(self.cfg, "before")
+        self.assertEqual(self.snap()["crates"]["10"],
+                         {"name": "Gig", "show": 1, "locked": 1, "autodj_source": 0, "tracks": [1, 2]})
+        self.assertEqual(host.hidden(self.cfg), {"want": set(), "parked": {}})
+        self.assertEqual(host.protected(self.cfg), {10: "keep"})  # by id: the same crate again
+
+    def test_a_crash_between_file_and_database_loses_nothing(self):
+        host.set_hidden(self.cfg, [10], True)
+        with mock.patch.object(db, "_Write", side_effect=RuntimeError("power cut")):
+            with mock.patch.object(db, "write", side_effect=RuntimeError("power cut")):
+                host.apply_hidden(self.cfg, "before")  # never raises
+        self.assertIn("10", self.snap()["crates"])  # the crate is still in the library
+        h = host.hidden(self.cfg)
+        h["parked"][10] = {"name": "Gig", "tracks": [1, 2]}  # as if the file was written, the database not
+        host._save_hidden(self.cfg, h)
+        host.apply_hidden(self.cfg, "before")  # found in the library: taken as not parked, then parked properly
+        self.assertNotIn("10", self.snap()["crates"])
+        self.assertEqual(host.hidden(self.cfg)["parked"][10]["show"], 1)
+
+    def test_mods_never_add_hidden_tracks(self):
+        from mixxx_harness import mods
+        from mixxx_harness.mods import Change, Owns
+
+        class Plan:
+            name, version, owns = "p", "0", Owns(crates=frozenset({"Next"}))
+
+            def plan(self, con):
+                return [Change("add_to_crate", t, crate="Next") for t in (1, 3)]
+
+        class Sess:
+            name, version, owns = "s", "0", Owns(crates=frozenset({"Mine"}))
+
+            def session(self, ctx):
+                with ctx.write():
+                    ctx.add_to_crate("Mine", 2)
+                    ctx.add_to_crate("Mine", 4)
+
+        class Stray:  # writes to a hidden crate's name: that would make a new crate
+            name, version, owns = "x", "0", Owns(other_crates=True)
+
+            def plan(self, con):
+                return [Change("add_to_crate", 4, crate="Gig")]
+
+        host.set_hidden(self.cfg, [10], True)  # Gig: tracks 1 and 2
+        host.apply_hidden(self.cfg, "before")
+        _, warnings = mods.run(self.db, [Plan(), Sess(), Stray()], self.tmp / "bk", self.cfg.actions_log, dry_run=False,
+                               hidden=host.mod_hidden(self.cfg))
+        with closing(db.connect(self.db)) as con:
+            self.assertEqual(sorted(db.crate_members(con, "Next")), [3])
+            self.assertEqual(sorted(db.crate_members(con, "Mine")), [4])
+            self.assertIsNone(db.crate_id(con, "Gig"))
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("skipped x", warnings[0])
+
+    def test_live_writes_leave_hidden_tracks_out_at_once(self):
+        from mixxx_harness import live
+        from mixxx_harness.mods import Owns
+
+        class LiveMod:
+            name, version, owns = "suggest-next", "0", Owns(crates=frozenset({"House"}), live=True)
+
+        w = live.LiveWriter(self.db, LiveMod(), set, dict, lambda con: host.hidden_tracks(self.cfg, con))
+        host.set_hidden(self.cfg, [10], True)  # mid-gig: not parked yet, but its tracks are out already
+        with mock.patch.object(db, "mixxx_running", return_value=True):
+            self.assertTrue(w.set_crate("House", [1, 3, 4]))
+        self.assertEqual(lists.crate_tracks(db.connect(self.db), 11), [3, 4])
 
 
 if __name__ == "__main__":

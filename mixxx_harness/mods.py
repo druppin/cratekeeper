@@ -21,6 +21,7 @@ runs. So is a mod that strays outside its claim or fails.
 """
 import ast
 import datetime
+import logging
 import re
 import sqlite3
 from contextlib import closing, contextmanager
@@ -31,6 +32,7 @@ from pathlib import Path
 from mixxx_harness import db
 from mixxx_harness.lists import at_least
 
+log = logging.getLogger("mixxx_harness.mods")
 GROUP = "mixxx_harness.mods"
 KINDS = {"add_to_crate", "remove_from_crate", "update_metadata", "remove_track", "delete_crate"}
 CRATE_KINDS = {"add_to_crate", "remove_from_crate", "delete_crate"}
@@ -60,6 +62,15 @@ class Change:
 
 class Refused(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class Hidden:
+    """Crates you hid on the dashboard (host.hidden()): parked out of the library while hidden.
+    `tracks`: their tracks, which no mod may add to any crate (the addition is left out, not
+    refused). `names`: their names, which no mod may write to (it would make a new crate)."""
+    tracks: frozenset[int] = frozenset()
+    names: frozenset[str] = frozenset()
 
 
 def load(disabled=()) -> tuple[list, list[str]]:
@@ -231,12 +242,14 @@ class Session:
     write so far, as text."""
 
     def __init__(self, con, mod, named_by_others: set[str], when: str, dry_run: bool,
-                 db_path: Path, actions_log: Path, prefixed_by_others=(), adopted=None, protected=None):
+                 db_path: Path, actions_log: Path, prefixed_by_others=(), adopted=None, protected=None,
+                 hidden: Hidden | None = None):
         self.con, self.when, self.dry_run, self.db_path = con, when, dry_run, Path(db_path)
         self.done: list[str] = []
         self._mod, self._others, self._actions_log = mod, named_by_others, actions_log
         self._prefixed, self._adopted = tuple(prefixed_by_others), adopted or {}  # adopted: a dry run's, unlogged
         self._protected = protected or {}  # {crate id: (name, level)} of the crates you protected
+        self._hidden = hidden or Hidden()
         self._harness = False
         self._in_write = False
         con.set_authorizer(self._authorize)
@@ -294,12 +307,16 @@ class Session:
         return _may_write_crate(self._mod.owns, crate, self._others, self._prefixed)
 
     def _guard(self, what: str, kind: str, crate: str) -> None:
-        level = next((lv for name, lv in self._protected.values() if name == crate), None)
+        level = "freeze" if crate in self._hidden.names else \
+            next((lv for name, lv in self._protected.values() if name == crate), None)
         if why := _guarded(kind, level):
             raise Refused(f"{what}: crate {crate!r} {why}")
 
     def add_to_crate(self, crate: str, tid: int) -> None:
         self._guard(f"track {tid}: add to crate {crate!r}", "add_to_crate", crate)
+        if tid in self._hidden.tracks:  # left out, not refused: the mod carries on
+            self.done.append(f"track {tid}: not added to crate {crate!r} (it's in a hidden crate)")
+            return
         if cid := self._do(f"track {tid}: add to crate {crate!r}", self._may(crate), db.add_to_crate, crate, tid):
             self._pending.append(created_line(crate, cid))
 
@@ -371,14 +388,15 @@ class Session:
 
 def run(db_path: str | Path, mods: list, backup_dir: str | Path, actions_log: str | Path,
         dry_run: bool = True, when: str = "before", keep: int = 20,
-        protected=None) -> tuple[dict[str, list[str]], list[str]]:
+        protected=None, hidden: Hidden | None = None) -> tuple[dict[str, list[str]], list[str]]:
     """Run every mod that passes vet(): plan mods first (each checked, then one transaction
     each), then session mods. A mod that fails or strays is skipped; earlier mods keep what
     they wrote. Unless dry_run, back up first. `protected`: {crate id: protection level}
-    (host.protected(); lists.LEVELS); hiding a track keeps it in crates at keep or above. Returns ({mod name: what it changed, as
+    (host.protected(); lists.LEVELS); hiding a track keeps it in crates at keep or above.
+    `hidden`: crates you hid; their tracks are left out of every addition. Returns ({mod name: what it changed, as
     text}, warnings about skipped mods)."""
     mods, warnings = vet(mods)
-    protected = protected or {}
+    protected, hidden = protected or {}, hidden or Hidden()
     named = {m.name: set(m.owns.crates) for m in mods}
     others = {m.name: set().union(*(c for n, c in named.items() if n != m.name)) for m in mods}
     prefixed = {m.name: tuple(p for o in mods if o is not m for p in o.owns.crate_prefixes) for m in mods}
@@ -390,7 +408,12 @@ def run(db_path: str | Path, mods: list, backup_dir: str | Path, actions_log: st
         for m in [m for m in mods if hasattr(m, "plan") and not hasattr(m, "session")]:
             try:
                 changes = list(m.plan(con))
-                check(m, changes, others[m.name], prefixed[m.name], dict(guarded.values()))
+                left_out = [c for c in changes if c.kind == "add_to_crate" and c.track_id in hidden.tracks]
+                if left_out:
+                    log.info("%s: left out %d addition(s) of tracks in hidden crates", m.name, len(left_out))
+                    changes = [c for c in changes if not (c.kind == "add_to_crate" and c.track_id in hidden.tracks)]
+                check(m, changes, others[m.name], prefixed[m.name],
+                      dict(guarded.values()) | {n: "freeze" for n in hidden.names})
                 for ch in changes:
                     if ch.kind == "delete_crate":
                         _deletable(m, con, ch.crate, records)
@@ -405,7 +428,7 @@ def run(db_path: str | Path, mods: list, backup_dir: str | Path, actions_log: st
     if dry_run or not (any(planned.values()) or sessions):
         if dry_run:
             out.update(_run_sessions(db_path, sessions, others, prefixed, when, True, actions_log, warnings, adopted,
-                                     guarded))
+                                     guarded, hidden))
         return out, warnings
     db.backup_kept(db_path, backup_dir, f"{when}-mods", keep)
     with closing(db.connect(db_path, write=True)) as con:
@@ -416,18 +439,19 @@ def run(db_path: str | Path, mods: list, backup_dir: str | Path, actions_log: st
                     lines += _apply(con, ch, guarded)
             for line in lines:  # after the commit: what's logged happened
                 log_action(actions_log, name, line)
-    out.update(_run_sessions(db_path, sessions, others, prefixed, when, False, actions_log, warnings, None, guarded))
+    out.update(_run_sessions(db_path, sessions, others, prefixed, when, False, actions_log, warnings, None, guarded,
+                             hidden))
     return out, warnings
 
 
 def _run_sessions(db_path, sessions, others, prefixed, when, dry_run, actions_log, warnings,
-                  adopted=None, guarded=None) -> dict[str, list[str]]:
+                  adopted=None, guarded=None, hidden=None) -> dict[str, list[str]]:
     out = {}
     for m in sessions:
         try:
             with closing(db.connect(db_path, write=True)) as con:
                 ctx = Session(con, m, others[m.name], when, dry_run, db_path, actions_log, prefixed[m.name], adopted,
-                              guarded)
+                              guarded, hidden)
                 try:
                     m.session(ctx)
                 finally:
