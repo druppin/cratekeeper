@@ -74,11 +74,30 @@ def disabled(cfg: Config) -> set[str]:
 
 
 def set_disabled(cfg: Config, name: str, off: bool) -> None:
-    names = disabled(cfg) - {name} | ({name} if off else set())
+    _save(cfg, "disabled_mods.json", disabled(cfg) - {name} | ({name} if off else set()))
+
+
+def protected(cfg: Config) -> set[int]:
+    """Ids of the crates you protected on the dashboard. No file: none. A damaged one raises,
+    so a pass stops rather than run with protection silently off."""
+    try:
+        ids = json.loads((cfg.state_dir / "protected_crates.json").read_text())
+    except FileNotFoundError:
+        return set()
+    if not (isinstance(ids, list) and all(isinstance(i, int) for i in ids)):
+        raise ValueError(f"{cfg.state_dir / 'protected_crates.json'}: not a list of crate ids")
+    return set(ids)
+
+
+def set_protected(cfg: Config, crate_id: int, on: bool) -> None:
+    _save(cfg, "protected_crates.json", protected(cfg) - {crate_id} | ({crate_id} if on else set()))
+
+
+def _save(cfg: Config, name: str, values: set) -> None:
     cfg.state_dir.mkdir(parents=True, exist_ok=True)
-    tmp = cfg.state_dir / "disabled_mods.tmp"
-    tmp.write_text(json.dumps(sorted(names)))
-    os.replace(tmp, cfg.state_dir / "disabled_mods.json")
+    tmp = cfg.state_dir / (name + ".tmp")
+    tmp.write_text(json.dumps(sorted(values)))
+    os.replace(tmp, cfg.state_dir / name)
 
 
 def notify(message: str) -> None:
@@ -96,7 +115,7 @@ def apply_mods(cfg: Config, when: str) -> None:  # when: "before" or "after" Mix
     try:
         installed, warnings = mods.load(disabled(cfg))
         planned, more = mods.run(cfg.mixxx_db, installed, cfg.backup_dir, cfg.actions_log, dry_run=False,
-                                 when=when, keep=cfg.backups_kept)
+                                 when=when, keep=cfg.backups_kept, protected=protected(cfg))
     except Exception:
         log.exception("%s Mixxx: applying mods failed", when)
         notify("Mod changes failed; see the harness log.")
@@ -116,7 +135,7 @@ def start_live(cfg: Config):
     try:
         installed, _ = mods.load(disabled(cfg))
         live.ensure_crates(cfg.mixxx_db, installed, cfg.live_mods, cfg.actions_log)
-        stop, threads = live.start(cfg.mixxx_db, installed, cfg.live_mods, lambda: disabled(cfg))
+        stop, threads = live.start(cfg.mixxx_db, installed, cfg.live_mods, lambda: disabled(cfg), lambda: protected(cfg))
         for t in threads:
             log.info("live: started %s", t.name.removeprefix("live-"))
         return stop, threads
@@ -242,7 +261,8 @@ def cancel_launch(cfg: Config) -> bool:
 
 def plan(cfg: Config) -> int:
     installed, warnings = mods.load(disabled(cfg))
-    planned, more = mods.run(cfg.mixxx_db, installed, cfg.backup_dir, cfg.actions_log, dry_run=True)
+    planned, more = mods.run(cfg.mixxx_db, installed, cfg.backup_dir, cfg.actions_log, dry_run=True,
+                             protected=protected(cfg))
     for w in warnings + more:
         print(w)
     if not installed:

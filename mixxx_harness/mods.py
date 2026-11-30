@@ -122,7 +122,8 @@ def _may_write_crate(owns: Owns, crate: str, named_by_others: set[str], prefixed
         owns.other_crates and crate not in named_by_others and not crate.startswith(tuple(prefixed_by_others)))
 
 
-def check(mod, changes: list[Change], named_by_others: set[str] = frozenset(), prefixed_by_others=()) -> None:
+def check(mod, changes: list[Change], named_by_others: set[str] = frozenset(), prefixed_by_others=(),
+          protected: set[str] = frozenset()) -> None:
     for ch in changes:
         if ch.kind not in KINDS:
             raise Refused(f"unknown change {ch.kind!r}")
@@ -130,6 +131,8 @@ def check(mod, changes: list[Change], named_by_others: set[str] = frozenset(), p
             raise Refused(f"{ch.kind} names no crate")
         if ch.kind in CRATE_KINDS and not _may_write_crate(mod.owns, ch.crate, named_by_others, prefixed_by_others):
             raise Refused(f"crate {ch.crate!r} isn't one it owns")
+        if ch.kind in ("remove_from_crate", "delete_crate") and ch.crate in protected:
+            raise Refused(f"crate {ch.crate!r} is protected: no mod may remove its tracks or delete it")
         if ch.kind == "update_metadata" and not {k for k, _ in ch.fields} <= mod.owns.fields:
             raise Refused(f"fields {sorted(k for k, _ in ch.fields)} aren't all its own")
         if ch.kind == "remove_track" and not mod.owns.tracks:
@@ -214,11 +217,12 @@ class Session:
     write so far, as text."""
 
     def __init__(self, con, mod, named_by_others: set[str], when: str, dry_run: bool,
-                 db_path: Path, actions_log: Path, prefixed_by_others=(), adopted=None):
+                 db_path: Path, actions_log: Path, prefixed_by_others=(), adopted=None, protected=None):
         self.con, self.when, self.dry_run, self.db_path = con, when, dry_run, Path(db_path)
         self.done: list[str] = []
         self._mod, self._others, self._actions_log = mod, named_by_others, actions_log
         self._prefixed, self._adopted = tuple(prefixed_by_others), adopted or {}  # adopted: a dry run's, unlogged
+        self._protected = protected or {}  # {crate id: name} of the crates you protected
         self._harness = False
         self._in_write = False
         con.set_authorizer(self._authorize)
@@ -275,11 +279,16 @@ class Session:
     def _may(self, crate: str) -> bool:
         return _may_write_crate(self._mod.owns, crate, self._others, self._prefixed)
 
+    def _guard(self, what: str, crate: str) -> None:
+        if crate in self._protected.values():
+            raise Refused(f"{what}: crate {crate!r} is protected")
+
     def add_to_crate(self, crate: str, tid: int) -> None:
         if cid := self._do(f"track {tid}: add to crate {crate!r}", self._may(crate), db.add_to_crate, crate, tid):
             self._pending.append(created_line(crate, cid))
 
     def remove_from_crate(self, crate: str, tid: int, why: str = "") -> None:
+        self._guard(f"track {tid}: remove from crate {crate!r}", crate)
         self._do(f"track {tid}: remove from crate {crate!r}", self._may(crate),
                  db.remove_from_crate, crate, tid, destructive=True, why=why)
 
@@ -288,6 +297,7 @@ class Session:
         def delete(con):
             cid = _deletable(self._mod, con, crate, {**self._adopted, **crate_records(self._actions_log)})
             return cid, db.delete_crate(con, cid)
+        self._guard(f"delete crate {crate!r}", crate)
         cid, n = self._do(f"delete crate {crate!r}", self._may(crate), delete)
         self._pending.append(f"delete crate {crate!r} (id {cid}, {n} tracks)" + (f": {why}" if why else ""))
 
@@ -300,7 +310,7 @@ class Session:
 
     def remove_track(self, tid: int, why: str = "") -> None:
         self._do(f"track {tid}: hide from the library", self._mod.owns.tracks, db.remove_track, tid,
-                 destructive=True, why=why)
+                 set(self._protected), destructive=True, why=why)
 
     def move_track(self, tid: int, new_path: str) -> None:
         self._do(f"track {tid}: move to {new_path}", self._mod.owns.tracks, db.move_track, tid, new_path)
@@ -344,10 +354,12 @@ class Session:
 
 
 def run(db_path: str | Path, mods: list, backup_dir: str | Path, actions_log: str | Path,
-        dry_run: bool = True, when: str = "before", keep: int = 20) -> tuple[dict[str, list[str]], list[str]]:
+        dry_run: bool = True, when: str = "before", keep: int = 20,
+        protected=frozenset()) -> tuple[dict[str, list[str]], list[str]]:
     """Run every mod that passes vet(): plan mods first (each checked, then one transaction
     each), then session mods. A mod that fails or strays is skipped; earlier mods keep what
-    they wrote. Unless dry_run, back up first. Returns ({mod name: what it changed, as
+    they wrote. Unless dry_run, back up first. `protected`: ids of crates no mod may remove
+    tracks from or delete (host.protected()); hiding a track keeps it in them. Returns ({mod name: what it changed, as
     text}, warnings about skipped mods)."""
     mods, warnings = vet(mods)
     named = {m.name: set(m.owns.crates) for m in mods}
@@ -357,10 +369,11 @@ def run(db_path: str | Path, mods: list, backup_dir: str | Path, actions_log: st
     records = crate_records(actions_log)
     with closing(db.connect(db_path)) as con:
         adopted = _adopt(con, mods, records, None if dry_run else actions_log)
+        guarded = {cid: name for cid, name, *_ in db.crates(con) if cid in protected}
         for m in [m for m in mods if hasattr(m, "plan") and not hasattr(m, "session")]:
             try:
                 changes = list(m.plan(con))
-                check(m, changes, others[m.name], prefixed[m.name])
+                check(m, changes, others[m.name], prefixed[m.name], set(guarded.values()))
                 for ch in changes:
                     if ch.kind == "delete_crate":
                         _deletable(m, con, ch.crate, records)
@@ -374,7 +387,8 @@ def run(db_path: str | Path, mods: list, backup_dir: str | Path, actions_log: st
     out = {name: [describe(c) for c in changes] for name, changes in planned.items()}
     if dry_run or not (any(planned.values()) or sessions):
         if dry_run:
-            out.update(_run_sessions(db_path, sessions, others, prefixed, when, True, actions_log, warnings, adopted))
+            out.update(_run_sessions(db_path, sessions, others, prefixed, when, True, actions_log, warnings, adopted,
+                                     guarded))
         return out, warnings
     db.backup_kept(db_path, backup_dir, f"{when}-mods", keep)
     with closing(db.connect(db_path, write=True)) as con:
@@ -382,20 +396,21 @@ def run(db_path: str | Path, mods: list, backup_dir: str | Path, actions_log: st
             lines = []
             with db.write(con):  # all or nothing per mod; a later mod's failure keeps earlier ones
                 for ch in changes:
-                    lines += _apply(con, ch)
+                    lines += _apply(con, ch, guarded)
             for line in lines:  # after the commit: what's logged happened
                 log_action(actions_log, name, line)
-    out.update(_run_sessions(db_path, sessions, others, prefixed, when, False, actions_log, warnings))
+    out.update(_run_sessions(db_path, sessions, others, prefixed, when, False, actions_log, warnings, None, guarded))
     return out, warnings
 
 
 def _run_sessions(db_path, sessions, others, prefixed, when, dry_run, actions_log, warnings,
-                  adopted=None) -> dict[str, list[str]]:
+                  adopted=None, guarded=None) -> dict[str, list[str]]:
     out = {}
     for m in sessions:
         try:
             with closing(db.connect(db_path, write=True)) as con:
-                ctx = Session(con, m, others[m.name], when, dry_run, db_path, actions_log, prefixed[m.name], adopted)
+                ctx = Session(con, m, others[m.name], when, dry_run, db_path, actions_log, prefixed[m.name], adopted,
+                              guarded)
                 try:
                     m.session(ctx)
                 finally:
@@ -405,7 +420,7 @@ def _run_sessions(db_path, sessions, others, prefixed, when, dry_run, actions_lo
     return out
 
 
-def _apply(con, ch: Change) -> list[str]:
+def _apply(con, ch: Change, guarded=()) -> list[str]:
     """Make one change; returns what to log for it."""
     if ch.kind == "add_to_crate":
         cid = db.add_to_crate(con, ch.crate, ch.track_id)
@@ -419,5 +434,5 @@ def _apply(con, ch: Change) -> list[str]:
         cid = db.crate_id(con, ch.crate)  # checked deletable at plan time
         return [f"delete crate {ch.crate!r} (id {cid}, {db.delete_crate(con, cid)} tracks)"]
     else:
-        db.remove_track(con, ch.track_id)
+        db.remove_track(con, ch.track_id, set(guarded))
     return [describe(ch)]

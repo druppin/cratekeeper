@@ -69,7 +69,8 @@ Config is optional: `~/.config/mixxx-harness/config.toml` (or `$MIXXX_HARNESS_CO
 (`<state_dir>/host.log`) and a desktop notification. To switch a mod off, untick it on the
 dashboard's Harness tab (saved in `<state_dir>/disabled_mods.json`); it isn't even imported
 from the next launch on. A mod that fails to import is skipped with a warning; the others run.
-A live mod you untick stops at its next update, while Mixxx runs. If a mod hangs before Mixxx
+A live mod you untick stops at its next update, while Mixxx runs. The "Protected crates" tab
+lists every crate with a tick box, and which mod manages it; see promise 8. If a mod hangs before Mixxx
 opens, the dashboard's "Cancel launch" button stops that launch (an unfinished write rolls back);
 untick the mod and open Mixxx again.
 
@@ -112,6 +113,13 @@ Nothing goes in the core that isn't one of these.
    its writes outside that: "one writer per thing", enforced. Done: `mods.Owns`,
    `mods.vet()` (a conflict skips the mods
    involved, with a warning; the rest run), `mods.check()`.
+8. **Crates you protect stay whole.** On the dashboard's "Protected crates" tab you tick
+   crates (saved by id in `<state_dir>/protected_crates.json`, so renaming one in Mixxx keeps
+   it). Whatever a mod claims, no mod may remove tracks from a protected crate or delete it,
+   and live mods don't rewrite it; such a change is refused and the mod skipped with a
+   warning (`host.log` and a notification). Mods may still add tracks. Hiding a track keeps it
+   in protected crates. A damaged settings file stops the mod pass rather than run unprotected.
+   Done: `host.protected()`, `mods.check()`, `mods.Session`, `live.LiveWriter`.
 
 Also: every write is one transaction (all or nothing), and tests
 use a fixture copy, never the real `mixxxdb.sqlite`.

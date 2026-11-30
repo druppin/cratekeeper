@@ -432,10 +432,13 @@ def swap_locations(con, a: int, b: int) -> None:
     con.execute("UPDATE library SET location = ? WHERE id = ?", (la, b))
 
 
-def remove_track(con, tid: int) -> None:
-    """Hide the track from the library and drop it from every crate. Cues stay in the DB.
-    Same as Mixxx's own Hide (README, Verified facts), except Mixxx keeps crate membership."""
-    con.execute("DELETE FROM crate_tracks WHERE track_id = ?", (tid,))
+def remove_track(con, tid: int, keep_crates=()) -> None:
+    """Hide the track from the library and drop it from every crate but `keep_crates` (ids).
+    Cues stay in the DB. Same as Mixxx's own Hide (README, Verified facts), except Mixxx keeps
+    crate membership."""
+    keep = sorted(keep_crates)
+    con.execute(f"DELETE FROM crate_tracks WHERE track_id = ? AND crate_id NOT IN ({','.join('?' * len(keep))})",
+                (tid, *keep))
     con.execute("UPDATE library SET mixxx_deleted = 1 WHERE id = ?", (tid,))
 
 

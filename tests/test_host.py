@@ -137,6 +137,47 @@ class Host(unittest.TestCase):
                          ["skipped x: crate 'Y' is also claimed by z", "s: 1 change(s)", "  track 1: add to crate 'Next'"])
         self.assertEqual(self.cfg.mixxx_db.read_bytes(), before)
 
+    def test_protected_crates_file(self):
+        self.assertEqual(host.protected(self.cfg), set())
+        host.set_protected(self.cfg, 7, True)
+        host.set_protected(self.cfg, 9, True)
+        host.set_protected(self.cfg, 7, False)
+        self.assertEqual(host.protected(self.cfg), {9})
+        (self.cfg.state_dir / "protected_crates.json").write_text("{oops")
+        with self.assertRaises(ValueError):
+            host.protected(self.cfg)  # damaged: the pass stops, protection never silently off
+        (self.cfg.state_dir / "protected_crates.json").write_text('["Gig"]')
+        with self.assertRaises(ValueError):
+            host.protected(self.cfg)
+
+    @unittest.skipIf(QApplication is None, "needs PySide6 (uv sync, dev group)")
+    def test_protected_crates_tab(self):
+        from PySide6.QtCore import Qt
+        from mixxx_harness import dashboard
+        app = QApplication.instance() or QApplication([])
+        con = db.connect(self.cfg.mixxx_db, write=True)
+        with mock.patch.object(db, "mixxx_running", return_value=False), db.write(con):
+            for name in ("House", "Gig", "~Suggested next"):
+                db.add_to_crate(con, name, 1)
+        con.close()
+        host.set_protected(self.cfg, db.crate_id(db.connect(self.cfg.mixxx_db), "Gig"), True)
+        tab = dashboard.ProtectedCrates(self.cfg, [FakeMod("sn", Owns(crate_prefixes=frozenset({"~"})), [])])
+        tab.load()
+        items = {tab.list.item(i).text(): tab.list.item(i) for i in range(tab.list.count())}
+        self.assertEqual(list(items), ["Gig  (1 track)", "House  (1 track)", "~Suggested next  (1 track)  · managed by sn"])
+        self.assertEqual(items["Gig  (1 track)"].checkState(), Qt.CheckState.Checked)
+        items["House  (1 track)"].setCheckState(Qt.CheckState.Checked)
+        self.assertEqual(len(host.protected(self.cfg)), 2)
+        self.assertIn("House is protected", tab.said.text())
+        tab.find.setText("hou")
+        self.assertEqual([t for t, i in items.items() if not i.isHidden()], ["House  (1 track)"])
+        tab.find.setText("")
+        items["Gig  (1 track)"].setCheckState(Qt.CheckState.Unchecked)
+        tab.only.setChecked(True)
+        self.assertEqual([t for t, i in items.items() if not i.isHidden()], ["House  (1 track)"])
+        tab.close()
+        app.processEvents()
+
     @unittest.skipIf(QApplication is None, "needs PySide6 (uv sync, dev group)")
     def test_switch_says_what_it_did(self):
         from mixxx_harness import dashboard
@@ -218,14 +259,14 @@ class Host(unittest.TestCase):
         ms = [FakeMod("good", Owns(crates=frozenset({"Next"})), [], page=lambda: QLabel("hello")),
               FakeMod("bad", Owns(), [], page=broken), FakeMod("plain", Owns(), [])]
         w = dashboard.Dashboard(self.cfg, ms, ["skipped x: test"])
-        self.assertEqual([w.tabText(i) for i in range(w.count())], ["Harness", "good", "bad"])
+        self.assertEqual([w.tabText(i) for i in range(w.count())], ["Harness", "Protected crates", "good", "bad"])
         home = " | ".join(l.text() for l in w.widget(0).findChildren(QLabel))
         self.assertIn("Mixxx is closed — safe to launch", home)
         self.assertIn("schema 39", home)
         self.assertIn("<b>good</b>", home)
         self.assertIn("1 crate", home)
         self.assertIn("skipped x: test", home)  # not about an installed mod: shown under the list
-        self.assertIn("failed to open", w.widget(2).text())
+        self.assertIn("failed to open", w.widget(3).text())
         w.close()
         app.processEvents()
 

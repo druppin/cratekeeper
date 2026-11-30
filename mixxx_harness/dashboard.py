@@ -1,5 +1,6 @@
 """The dashboard: one tab per mod that offers a page, plus a Harness tab: whether it's safe to
-launch, one row per mod (switch, what it is, what it claims, its state), and harness updates. A mod offers a page with an optional method
+launch, one row per mod (switch, what it is, what it claims, its state), and harness updates; and
+a Protected crates tab. A mod offers a page with an optional method
 `page() -> QWidget`. Needs PySide6 (`pip install mixxx-harness[gui]`)."""
 import os
 import re
@@ -11,8 +12,9 @@ from html import escape
 
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QApplication, QCheckBox, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QProgressBar,
-                               QPushButton, QTabWidget, QTextBrowser, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+                               QListWidget, QListWidgetItem, QProgressBar, QPushButton, QTabWidget, QTextBrowser,
+                               QVBoxLayout, QWidget)
 
 from mixxx_harness import db, host, mods, update
 
@@ -337,6 +339,87 @@ class Updates(QWidget):
                             if self.staging else "close and reopen this window; Mixxx uses it from its next launch."))
 
 
+class ProtectedCrates(QWidget):
+    """Every crate in the library with a tick box: a ticked crate is protected. No mod may remove
+    its tracks or delete it, and live mods don't rewrite it; mods may still add tracks. Saved
+    on each tick (host.set_protected), by crate id, so renaming a crate in Mixxx keeps it.
+    The list is re-read each time the tab is shown."""
+
+    def __init__(self, cfg, installed=()):
+        super().__init__()
+        self.cfg, self.installed = cfg, installed
+        about = QLabel("Ticked crates are protected: no mod can remove tracks from them or delete them, "
+                       "and live mods leave them alone. Mods can still add tracks. "
+                       "Hiding a track keeps it in a protected crate.")
+        about.setWordWrap(True)
+        self.find = QLineEdit(placeholderText="Find a crate", clearButtonEnabled=True)
+        self.find.textChanged.connect(self.filter)
+        self.only = QCheckBox("Show only protected")
+        self.only.toggled.connect(self.filter)
+        self.list = QListWidget()
+        self.list.setAccessibleName("Crates")
+        self.list.itemChanged.connect(self.ticked)
+        self.said = plain("")
+        self.said.setWordWrap(True)
+        top = QHBoxLayout()
+        top.addWidget(self.find, 1)
+        top.addWidget(self.only)
+        layout = QVBoxLayout(self)
+        layout.addWidget(about)
+        layout.addLayout(top)
+        layout.addWidget(self.list, 1)
+        layout.addWidget(self.said)
+
+    def showEvent(self, event):
+        self.load()
+        super().showEvent(event)
+
+    def load(self):
+        self.list.blockSignals(True)  # filling the list isn't you ticking
+        self.list.clear()
+        try:
+            on = host.protected(self.cfg)
+            con = db.connect(self.cfg.mixxx_db)
+            try:
+                rows = db.crates(con)
+            finally:
+                con.close()
+        except Exception as e:  # unreadable library or settings: say so, keep the window
+            self.said.setText(f"Can't show crates: {e}")
+            rows = []
+        for cid, name, _, count in rows:
+            users = [m.name for m in self.installed if name in m.owns.crates or name.startswith(tuple(m.owns.crate_prefixes))]
+            item = QListWidgetItem(f"{name}  ({count} track{'' if count == 1 else 's'})" +
+                                   (f"  · managed by {', '.join(users)}" if users else ""))
+            if users:
+                item.setToolTip(f"Protecting it stops {', '.join(users)} removing tracks from it or rewriting it.")
+            item.setData(Qt.ItemDataRole.UserRole, (cid, name))
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked if cid in on else Qt.CheckState.Unchecked)
+            self.list.addItem(item)
+        self.list.blockSignals(False)
+        self.filter()
+
+    def filter(self):
+        text = self.find.text().casefold()
+        for i in range(self.list.count()):
+            item = self.list.item(i)
+            _, name = item.data(Qt.ItemDataRole.UserRole)
+            hide = text not in name.casefold() or (self.only.isChecked() and item.checkState() != Qt.CheckState.Checked)
+            item.setHidden(hide)
+
+    def ticked(self, item):
+        cid, name = item.data(Qt.ItemDataRole.UserRole)
+        on = item.checkState() == Qt.CheckState.Checked
+        try:
+            host.set_protected(self.cfg, cid, on)
+        except Exception as e:
+            self.said.setText(f"Couldn't save: {e}")
+            return
+        self.said.setText((f"{name} is protected." if on else f"{name} isn't protected any more.") +
+                          " Live mods see this at once; the others when Mixxx next opens or closes.")
+
+
 class Dashboard(QTabWidget):
     def __init__(self, cfg, installed, warnings):
         super().__init__()
@@ -351,6 +434,7 @@ class Dashboard(QTabWidget):
         layout.addStretch()
         layout.addWidget(Updates(cfg))
         self.addTab(home, "Harness")
+        self.addTab(ProtectedCrates(cfg, installed), "Protected crates")
         for m in installed:
             if hasattr(m, "page"):
                 try:

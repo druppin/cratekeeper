@@ -32,9 +32,11 @@ def allowed(mod, live_mods) -> bool:
 class LiveWriter:
     """What a live mod gets: read(), and set_crate() on its own named crates only."""
 
-    def __init__(self, db_path: str | Path, mod, switched_off=set):
-        # switched_off() -> names switched off in the dashboard, re-read on every write
-        self._db_path, self._mod, self._switched_off = Path(db_path), mod, switched_off
+    def __init__(self, db_path: str | Path, mod, switched_off=set, protected=set):
+        # switched_off() -> names switched off in the dashboard; protected() -> ids of the crates
+        # you protected there. Both re-read on every write.
+        self._db_path, self._mod, self._switched_off, self._protected = Path(db_path), mod, switched_off, protected
+        self._warned = set()
 
     def read(self) -> sqlite3.Connection:
         """A read-only connection; the mod closes it. timeout=0: a lock skips, never waits."""
@@ -44,7 +46,9 @@ class LiveWriter:
 
     def set_crate(self, crate: str, track_ids) -> bool:
         """Make `crate` hold exactly `track_ids` (unknown or deleted ids are dropped). True
-        if written; False if skipped because the database was busy."""
+        if written, or refused because you protected the crate (logged once: a protected crate
+        is never rewritten, and the mod needn't retry); False if skipped because the database
+        was busy."""
         # shortcut: matches the mod's name, so it works when the entry-point name equals it (the documented convention).
         if self._mod.name in self._switched_off():
             raise NotAllowed(f"{self._mod.name} was switched off in the dashboard")
@@ -60,6 +64,11 @@ class LiveWriter:
             row = con.execute("SELECT id FROM crates WHERE name = ?", (crate,)).fetchone()
             if row is None:
                 raise NotAllowed(f"crate {crate!r} doesn't exist; the host creates it before Mixxx starts")
+            if row[0] in self._protected():
+                if crate not in self._warned:
+                    self._warned.add(crate)
+                    log.warning("live: %s may not rewrite crate %r: you protected it", self._mod.name, crate)
+                return True
             ids = list(dict.fromkeys(int(t) for t in track_ids))
             con.execute("BEGIN IMMEDIATE")
             try:
@@ -106,7 +115,7 @@ def ensure_crates(db_path, mods, live_mods, actions_log) -> None:
         log_action(actions_log, name, line)
 
 
-def start(db_path, mods, live_mods, switched_off=set) -> tuple[threading.Event, list[threading.Thread]]:
+def start(db_path, mods, live_mods, switched_off=set, protected=set) -> tuple[threading.Event, list[threading.Thread]]:
     """Start each allowed live mod's live() in a thread. Set the event to stop them."""
     stop = threading.Event()
     threads = []
@@ -116,7 +125,7 @@ def start(db_path, mods, live_mods, switched_off=set) -> tuple[threading.Event, 
 
         def body(m=m):
             try:
-                m.live(LiveWriter(db_path, m, switched_off), stop)
+                m.live(LiveWriter(db_path, m, switched_off, protected), stop)
             except NotAllowed as e:
                 log.warning("live: %s stopped: %s", m.name, e)
             except Exception:  # a broken live mod mustn't touch Mixxx's session

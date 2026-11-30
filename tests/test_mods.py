@@ -112,8 +112,8 @@ class Mods(unittest.TestCase):
         second = FakeMod("second", Owns(crates=frozenset({"B"})), [Change("add_to_crate", 2, crate="B")])
         real = mods._apply
 
-        def boom(con, ch):
-            out = real(con, ch)
+        def boom(con, ch, guarded=()):
+            out = real(con, ch, guarded)
             if ch.crate == "B":
                 raise RuntimeError("partway")
             return out
@@ -254,6 +254,66 @@ class CrateRecords(unittest.TestCase):
         self.assertEqual(len(text.splitlines()), 3)
         self.assertEqual(mods.crate_records(self.log), {})
         self.assertEqual(set(self.crates()), {"~From B"})
+
+
+class Protected(unittest.TestCase):
+    """Crates you protect: no mod removes their tracks or deletes them; adding is fine."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.db = self.tmp / "mixxxdb.sqlite"
+        make_db(self.db, [(str(self.tmp / "a.mp3"), 0), (str(self.tmp / "b.mp3"), 0)], str(self.tmp))
+        patcher = mock.patch.object(db, "mixxx_running", return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.log = self.tmp / "actions.log"
+        owns = Owns(crates=frozenset({"Gig", "Other"}))
+        self.run_mods([FakeMod("s", owns, [Change("add_to_crate", t, crate=c) for c in ("Gig", "Other") for t in (1, 2)])])
+        self.gig = db.crate_id(db.connect(self.db), "Gig")
+
+    def run_mods(self, ms, dry_run=False):
+        return mods.run(self.db, ms, self.tmp / "bk", self.log, dry_run=dry_run, protected={self.gig} if
+                        hasattr(self, "gig") else set())
+
+    def members(self, crate):
+        return sorted(db.crate_members(db.connect(self.db), crate))
+
+    def test_removing_and_deleting_refused_adding_allowed(self):
+        owns = Owns(crates=frozenset({"Gig"}))
+        for bad in (Change("remove_from_crate", 1, crate="Gig"), Change("delete_crate", crate="Gig")):
+            for dry in (True, False):
+                _, warnings = self.run_mods([FakeMod("s", owns, [bad])], dry_run=dry)
+                self.assertIn("'Gig' is protected", warnings[0])
+        con = db.connect(self.db, write=True)
+        with db.write(con):  # renamed in Mixxx: still protected, it's kept by id
+            con.execute("UPDATE crates SET name = 'Gig 2027' WHERE id = ?", (self.gig,))
+        _, warnings = self.run_mods([FakeMod("s", Owns(other_crates=True), [Change("remove_from_crate", 1, crate="Gig 2027")])])
+        self.assertIn("protected", warnings[0])
+        _, warnings = self.run_mods([FakeMod("s", Owns(crates=frozenset({"Gig 2027"})), [Change("add_to_crate", 1, crate="Gig 2027")])])
+        self.assertEqual(warnings, [])
+        self.assertEqual(self.members("Gig 2027"), [1, 2])
+
+    def test_hiding_a_track_keeps_it_in_protected_crates(self):
+        self.run_mods([FakeMod("s", Owns(tracks=True), [Change("remove_track", 1)])])
+        self.assertEqual((self.members("Gig"), self.members("Other")), ([1, 2], [2]))
+
+    def test_session_refused_too(self):
+        class S:
+            name, version, owns = "s", "0", Owns(crates=frozenset({"Gig", "Other"}), tracks=True)
+
+            def __init__(self, step):
+                self.step = step
+
+            def session(self, ctx):
+                with ctx.write():
+                    self.step(ctx)
+
+        for step in (lambda c: c.remove_from_crate("Gig", 1), lambda c: c.empty_crate("Gig", [1, 2]),
+                     lambda c: c.delete_crate("Gig")):
+            _, warnings = self.run_mods([S(step)])
+            self.assertIn("'Gig' is protected", warnings[0])
+        self.run_mods([S(lambda c: c.remove_track(2))])
+        self.assertEqual((self.members("Gig"), self.members("Other")), ([1, 2], [1]))
 
 
 if __name__ == "__main__":

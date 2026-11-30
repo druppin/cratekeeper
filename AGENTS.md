@@ -20,6 +20,8 @@ the harness. The harness refuses anything outside what a mod claims.
 - **Mixxx 2.5.6 only (schema 39).** `mixxx_harness/schema_39.sql` is the schema. Don't
   guess column names or meanings from other Mixxx versions or from memory; check that file
   and the "Verified facts" section of README.md.
+- **Crates the user protects are off limits** for removals, deletion and live rewrites,
+  whatever you claim (README, promise 8). Expect those writes to be refused; don't retry them.
 - **Claim exactly what you change** in `Owns`. A change outside the claim makes the harness
   skip your whole mod. `other_crates`, `tracks` and `new_cues` may be claimed by one mod at
   most, so don't claim them unless you need them.
@@ -93,5 +95,5 @@ table or column it touches.
 - Tests: `uv run python -m unittest discover tests`; they must pass.
 - Every Mixxx fact in the code must be verified on Mixxx 2.5.6 (source or a real library) and
   recorded in README.md's "Verified facts", with the date.
-- Keep the seven promises in README.md ("What the core promises"); nothing else goes in the core.
+- Keep the eight promises in README.md ("What the core promises"); nothing else goes in the core.
 - Platform: Linux only so far. macOS and Windows testing is still in progress.

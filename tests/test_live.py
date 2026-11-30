@@ -66,6 +66,17 @@ class Live(unittest.TestCase):
             live.ensure_crates(self.db, [LiveMod()], ["suggest-next"], log)  # exists now: nothing to log
         self.assertEqual(log.read_text().count("create crate"), 1)
 
+    def test_a_protected_crate_is_never_rewritten(self):
+        guarded = set()
+        w = live.LiveWriter(self.db, LiveMod(), set, lambda: guarded)
+        self.assertTrue(w.set_crate("Suggested next", [2]))
+        guarded.add(self.crate)  # protected on the dashboard while Mixxx runs
+        with self.assertLogs("mixxx_harness.live", "WARNING") as logs:
+            self.assertTrue(w.set_crate("Suggested next", [3]))
+            self.assertTrue(w.set_crate("Suggested next", [4]))
+        self.assertEqual(len(logs.output), 1)  # said once, not at every update
+        self.assertEqual(self.members(), [2])
+
     def test_switched_off_mod_stops_writing(self):
         off = set()
         w = live.LiveWriter(self.db, LiveMod(), lambda: off)
