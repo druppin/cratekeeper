@@ -1,6 +1,6 @@
 """The dashboard: one tab per mod that offers a page, plus a Harness tab: whether it's safe to
 launch, one row per mod (switch, what it is, what it claims, its state), and harness updates; and
-a Protected crates tab. A mod offers a page with an optional method
+a Crates & playlists tab (protection levels, deleted ones to restore). A mod offers a page with an optional method
 `page() -> QWidget`. Needs PySide6 (`pip install mixxx-harness[gui]`)."""
 import os
 import re
@@ -12,11 +12,11 @@ from html import escape
 
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QApplication, QCheckBox, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-                               QListWidget, QListWidgetItem, QProgressBar, QPushButton, QTabWidget, QTextBrowser,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView,
+                               QLabel, QLineEdit, QListWidget, QProgressBar, QPushButton, QTableWidget,
+                               QTableWidgetItem, QTabWidget, QTextBrowser, QVBoxLayout, QWidget)
 
-from mixxx_harness import db, host, mods, update
+from mixxx_harness import db, host, lists, mods, update
 
 # shortcut: Mixxx doesn't say when its window is up, so step 2 counts as done after this. Use a real signal if Mixxx gains one.
 MIXXX_OPENS_WITHIN = 60  # seconds; it took ~35 s on 2026-11-14
@@ -339,35 +339,66 @@ class Updates(QWidget):
                             if self.staging else "close and reopen this window; Mixxx uses it from its next launch."))
 
 
-class ProtectedCrates(QWidget):
-    """Every crate in the library with a tick box: a ticked crate is protected. No mod may remove
-    its tracks or delete it, and live mods don't rewrite it; mods may still add tracks. Saved
-    on each tick (host.set_protected), by crate id, so renaming a crate in Mixxx keeps it.
-    The list is re-read each time the tab is shown."""
+LEVEL_HELP = {
+    "off": "Not protected. If it's deleted, it waits under Deleted for 30 days.",
+    "restore": "Brought back automatically if it's deleted. Mods may still change it.",
+    "stay": "Restore, and no mod may delete it. Tracks can still be added and removed.",
+    "keep": "Restore, and mods may only add tracks: no removing, deleting or live rewriting.",
+    "freeze": "Keep, and mods may not add tracks either: no mod touches it.",
+    "pin": "Freeze, and its track list as it is now is put back every time Mixxx opens or closes, "
+           "even tracks you removed yourself. Set a lower level to change its tracks.",
+}
+
+
+class CratesAndPlaylists(QWidget):
+    """Deleted crates and playlists to restore or let go, then every crate and playlist with a
+    protection level (lists.py). Levels are saved as you pick them (host.set_protection), by id,
+    so renaming in Mixxx keeps them. Re-read each time the tab is shown."""
 
     def __init__(self, cfg, installed=()):
         super().__init__()
         self.cfg, self.installed = cfg, installed
-        about = QLabel("Ticked crates are protected: no mod can remove tracks from them or delete them, "
-                       "and live mods leave them alone. Mods can still add tracks. "
-                       "Hiding a track keeps it in a protected crate.")
+        self.gone_box = QGroupBox("Deleted")
+        self.gone = QListWidget()
+        self.gone.setAccessibleName("Deleted crates and playlists")
+        self.gone.setMaximumHeight(110)
+        self.restore_btn, self.let_go_btn = QPushButton("Restore"), QPushButton("Let go")
+        self.restore_btn.clicked.connect(lambda: self.act(host.restore_deleted))
+        self.let_go_btn.clicked.connect(lambda: self.act(host.let_go))
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        buttons.addWidget(self.let_go_btn)
+        buttons.addWidget(self.restore_btn)
+        box = QVBoxLayout(self.gone_box)
+        box.addWidget(plain("Crates and playlists deleted while unprotected. Restore needs Mixxx closed; "
+                            "each one stays here 30 days."))
+        box.addWidget(self.gone)
+        box.addLayout(buttons)
+        about = QLabel("Protection: <b>restore</b> brings it back if deleted · <b>stay</b> no mod may delete it · "
+                       "<b>keep</b> lets mods only add tracks · "
+                       "<b>freeze</b> no mod touches it · <b>pin</b> puts its exact track list back every time. "
+                       "Each level includes the ones before it. Playlists: off, restore or pin.")
         about.setWordWrap(True)
-        self.find = QLineEdit(placeholderText="Find a crate", clearButtonEnabled=True)
+        self.find = QLineEdit(placeholderText="Find a crate or playlist", clearButtonEnabled=True)
         self.find.textChanged.connect(self.filter)
         self.only = QCheckBox("Show only protected")
         self.only.toggled.connect(self.filter)
-        self.list = QListWidget()
-        self.list.setAccessibleName("Crates")
-        self.list.itemChanged.connect(self.ticked)
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["Name", "Kind", "Tracks", "Protection"])
+        self.table.setAccessibleName("Crates and playlists")
+        self.table.verticalHeader().hide()
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.said = plain("")
         self.said.setWordWrap(True)
         top = QHBoxLayout()
         top.addWidget(self.find, 1)
         top.addWidget(self.only)
         layout = QVBoxLayout(self)
+        layout.addWidget(self.gone_box)
         layout.addWidget(about)
         layout.addLayout(top)
-        layout.addWidget(self.list, 1)
+        layout.addWidget(self.table, 1)
         layout.addWidget(self.said)
 
     def showEvent(self, event):
@@ -375,49 +406,84 @@ class ProtectedCrates(QWidget):
         super().showEvent(event)
 
     def load(self):
-        self.list.blockSignals(True)  # filling the list isn't you ticking
-        self.list.clear()
         try:
-            on = host.protected(self.cfg)
+            prot, waiting = host.protection(self.cfg), host.deleted(self.cfg)
             con = db.connect(self.cfg.mixxx_db)
             try:
-                rows = db.crates(con)
+                rows = [("crates", cid, name, count) for cid, name, _, count in db.crates(con)]
+                rows += [("playlists", r[0], r[1], r[2]) for r in con.execute(
+                    "SELECT p.id, p.name, (SELECT count(*) FROM PlaylistTracks t WHERE t.playlist_id = p.id) "
+                    "FROM Playlists p WHERE p.hidden = 0 ORDER BY p.name COLLATE NOCASE")]
             finally:
                 con.close()
         except Exception as e:  # unreadable library or settings: say so, keep the window
-            self.said.setText(f"Can't show crates: {e}")
-            rows = []
-        for cid, name, _, count in rows:
-            users = [m.name for m in self.installed if name in m.owns.crates or name.startswith(tuple(m.owns.crate_prefixes))]
-            item = QListWidgetItem(f"{name}  ({count} track{'' if count == 1 else 's'})" +
-                                   (f"  · managed by {', '.join(users)}" if users else ""))
+            self.said.setText(f"Can't show crates and playlists: {e}")
+            prot, waiting, rows = {"crates": {}, "playlists": {}}, [], []
+        self.gone.clear()
+        for e in waiting:
+            self.gone.addItem(f"{e['kind']} {e['data']['name']}  ({len(e['data']['tracks'])} tracks) · "
+                              f"noticed {e['noticed'].replace('T', ' ')[:16]}")
+        self.gone_box.setVisible(bool(waiting))
+        self.table.setRowCount(len(rows))
+        for r, (kind, i, name, count) in enumerate(rows):
+            users = [m.name for m in self.installed if kind == "crates" and
+                     (name in m.owns.crates or name.startswith(tuple(m.owns.crate_prefixes)))]
+            label = QTableWidgetItem(name + (f"  · managed by {', '.join(users)}" if users else ""))
+            label.setData(Qt.ItemDataRole.UserRole, (kind, i, name))
             if users:
-                item.setToolTip(f"Protecting it stops {', '.join(users)} removing tracks from it or rewriting it.")
-            item.setData(Qt.ItemDataRole.UserRole, (cid, name))
-            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(Qt.CheckState.Checked if cid in on else Qt.CheckState.Unchecked)
-            self.list.addItem(item)
-        self.list.blockSignals(False)
+                label.setToolTip(f"Keep or above stops {', '.join(users)} removing tracks from it or rewriting it.")
+            self.table.setItem(r, 0, label)
+            self.table.setItem(r, 1, QTableWidgetItem(kind[:-1]))
+            self.table.setItem(r, 2, QTableWidgetItem(str(count)))
+            pick = QComboBox()
+            pick.setAccessibleName(f"Protection for {name}")
+            for level in lists.LEVELS if kind == "crates" else lists.PLAYLIST_LEVELS:
+                pick.addItem(level)
+                pick.setItemData(pick.count() - 1, LEVEL_HELP[level], Qt.ItemDataRole.ToolTipRole)
+            pick.setCurrentText(prot[kind].get(i, {}).get("level", "off"))
+            pick.currentTextChanged.connect(lambda level, kind=kind, i=i, name=name: self.pick(kind, i, name, level))
+            self.table.setCellWidget(r, 3, pick)
+        self.table.resizeColumnsToContents()
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.filter()
 
     def filter(self):
         text = self.find.text().casefold()
-        for i in range(self.list.count()):
-            item = self.list.item(i)
-            _, name = item.data(Qt.ItemDataRole.UserRole)
-            hide = text not in name.casefold() or (self.only.isChecked() and item.checkState() != Qt.CheckState.Checked)
-            item.setHidden(hide)
+        for r in range(self.table.rowCount()):
+            _, _, name = self.table.item(r, 0).data(Qt.ItemDataRole.UserRole)
+            off = self.table.cellWidget(r, 3).currentText() == "off"
+            self.table.setRowHidden(r, text not in name.casefold() or (self.only.isChecked() and off))
 
-    def ticked(self, item):
-        cid, name = item.data(Qt.ItemDataRole.UserRole)
-        on = item.checkState() == Qt.CheckState.Checked
+    def pick(self, kind, i, name, level):
         try:
-            host.set_protected(self.cfg, cid, on)
+            con = db.connect(self.cfg.mixxx_db)
+            try:  # what pin keeps: the track list right now; a playlist is also known by when it was made
+                tracks = None if level != "pin" else \
+                    lists.crate_tracks(con, i) if kind == "crates" else lists.playlist_tracks(con, i)
+                created = con.execute("SELECT date_created FROM Playlists WHERE id = ?", (i,)).fetchone()[0] \
+                    if kind == "playlists" else None
+            finally:
+                con.close()
+            host.set_protection(self.cfg, kind, i, level, tracks, created)
         except Exception as e:
             self.said.setText(f"Couldn't save: {e}")
             return
-        self.said.setText((f"{name} is protected." if on else f"{name} isn't protected any more.") +
-                          " Live mods see this at once; the others when Mixxx next opens or closes.")
+        self.said.setText(f"{name}: {level}. {LEVEL_HELP[level]} Live mods see it at once; "
+                          "the rest when Mixxx next opens or closes.")
+        self.filter()
+
+    def act(self, fn):
+        row = self.gone.currentRow()
+        if row < 0:
+            self.said.setText("Pick a deleted crate or playlist first.")
+            return
+        try:
+            result = fn(self.cfg, row)
+        except Exception as e:  # Mixxx running, say
+            self.said.setText(str(e))
+            return
+        self.said.setText(f"Done: {result}." if result else "Let go.")
+        self.load()
 
 
 class Dashboard(QTabWidget):
@@ -434,7 +500,7 @@ class Dashboard(QTabWidget):
         layout.addStretch()
         layout.addWidget(Updates(cfg))
         self.addTab(home, "Harness")
-        self.addTab(ProtectedCrates(cfg, installed), "Protected crates")
+        self.addTab(CratesAndPlaylists(cfg, installed), "Crates & playlists")
         for m in installed:
             if hasattr(m, "page"):
                 try:

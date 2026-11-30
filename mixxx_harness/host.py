@@ -14,6 +14,8 @@ Config: ~/.config/mixxx-harness/config.toml (or $MIXXX_HARNESS_CONFIG); every ke
     live_mods = []                       # mods allowed to write their own crates while Mixxx runs
 
 Mods switched off in the dashboard are listed in <state_dir>/disabled_mods.json (entry-point names).
+Protection levels set there are in <state_dir>/protection.json; the last snapshot of crates and
+playlists in lists.json; deletions waiting on you in deleted.json (lists.py).
 """
 import contextlib
 import json
@@ -27,7 +29,9 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from mixxx_harness import db, live, mods
+from contextlib import closing
+
+from mixxx_harness import db, lists, live, mods
 
 log = logging.getLogger("mixxx_harness")
 DEFAULT_CONFIG = "~/.config/mixxx-harness/config.toml"
@@ -74,30 +78,144 @@ def disabled(cfg: Config) -> set[str]:
 
 
 def set_disabled(cfg: Config, name: str, off: bool) -> None:
-    _save(cfg, "disabled_mods.json", disabled(cfg) - {name} | ({name} if off else set()))
+    lists.write_json(cfg.state_dir / "disabled_mods.json", sorted(disabled(cfg) - {name} | ({name} if off else set())))
 
 
-def protected(cfg: Config) -> set[int]:
-    """Ids of the crates you protected on the dashboard. No file: none. A damaged one raises,
-    so a pass stops rather than run with protection silently off."""
+def protection(cfg: Config) -> dict[str, dict[int, dict]]:
+    """{"crates": {id: entry}, "playlists": {id: entry}}, entry = {"level": ..., "tracks": [...] if
+    pinned}, as set on the dashboard (lists.LEVELS). No file: nothing protected. A damaged one
+    raises, so a pass stops rather than run with protection silently off."""
+    path = cfg.state_dir / "protection.json"
+    raw = lists.read_json(path, {})
     try:
-        ids = json.loads((cfg.state_dir / "protected_crates.json").read_text())
-    except FileNotFoundError:
-        return set()
-    if not (isinstance(ids, list) and all(isinstance(i, int) for i in ids)):
-        raise ValueError(f"{cfg.state_dir / 'protected_crates.json'}: not a list of crate ids")
-    return set(ids)
+        out = {kind: {int(i): e for i, e in raw.get(kind, {}).items()} for kind in ("crates", "playlists")}
+        ok = all(e["level"] in lists.LEVELS and (e["level"] != "pin" or isinstance(e["tracks"], list))
+                 for entries in out.values() for e in entries.values())
+    except (AttributeError, KeyError, TypeError, ValueError):
+        ok = False
+    if not ok:
+        raise ValueError(f"{path}: damaged; fix or delete it (that clears every protection level)")
+    return out
 
 
-def set_protected(cfg: Config, crate_id: int, on: bool) -> None:
-    _save(cfg, "protected_crates.json", protected(cfg) - {crate_id} | ({crate_id} if on else set()))
+def set_protection(cfg: Config, kind: str, item_id: int, level: str, tracks: list | None = None,
+                   created: str | None = None) -> None:
+    """kind "crates" or "playlists"; "pin" needs the track list to keep (lists.crate_tracks/playlist_tracks);
+    a playlist needs its date_created, since playlist ids are reused (lists.py)."""
+    if level not in (lists.LEVELS if kind == "crates" else lists.PLAYLIST_LEVELS):
+        raise ValueError(f"{kind}: no level {level!r}")
+    if (level == "pin") != (tracks is not None):
+        raise ValueError("pin, and only pin, keeps a track list")
+    p = protection(cfg)
+    p[kind].pop(item_id, None)
+    if level != "off":
+        if kind == "playlists" and not created:
+            raise ValueError("a playlist's protection needs its date_created")
+        p[kind][item_id] = {"level": level, **({"tracks": tracks} if tracks is not None else {}),
+                            **({"date_created": created} if kind == "playlists" else {})}
+    lists.write_json(cfg.state_dir / "protection.json", {k: {str(i): e for i, e in v.items()} for k, v in p.items()})
 
 
-def _save(cfg: Config, name: str, values: set) -> None:
-    cfg.state_dir.mkdir(parents=True, exist_ok=True)
-    tmp = cfg.state_dir / (name + ".tmp")
-    tmp.write_text(json.dumps(sorted(values)))
-    os.replace(tmp, cfg.state_dir / name)
+def protected(cfg: Config) -> dict[int, str]:
+    """{crate id: level} for every crate with one: what mods and live writes are checked against."""
+    return {i: e["level"] for i, e in protection(cfg)["crates"].items()}
+
+
+def guard_lists(cfg: Config, when: str) -> None:
+    """Before a mod pass (Mixxx closed): put back deleted crates and playlists at level restore or
+    above, and pinned ones' track lists; note other deletions for the dashboard. Never raises."""
+    try:
+        prot = protection(cfg)
+        last = lists.read_json(cfg.state_dir / "lists.json", None)
+        with closing(db.connect(cfg.mixxx_db)) as con:
+            now = lists.snapshot(con)
+            missing = lists.gone(last, now) if last else []
+            def level(kind, i, data):  # the entry counts only for the very item it was set on
+                e = prot[kind].get(i)
+                return e["level"] if e and lists.same(kind, e, data) else None
+            auto = [g for g in missing if lists.at_least(level(g[0] + "s", g[1], g[2]), "restore")]
+            restored = {(g[0] + "s", g[1]) for g in auto}
+            pins = [(kind, i, e["tracks"]) for kind in ("crates", "playlists") for i, e in prot[kind].items()
+                    if e["level"] == "pin" and ((kind, i) in restored or (
+                        lists.same(kind, e, now[kind].get(str(i))) and _pin_differs(con, kind, i, e["tracks"])))]
+        manual = [g for g in missing if g not in auto]
+        if manual:
+            lists.remember_deleted(cfg.state_dir / "deleted.json", manual)
+            for kind, i, data in manual:
+                log.info("%s Mixxx: %s %r (id %s) was deleted; it's on the dashboard to restore", when, kind, data["name"], i)
+        if auto or pins:
+            db.backup_kept(cfg.mixxx_db, cfg.backup_dir, f"{when}-restore", cfg.backups_kept)
+            lines = _restore(cfg, auto, pins, prot)
+            for line in lines:
+                mods.log_action(cfg.actions_log, "harness", line)
+                log.info("%s Mixxx: %s", when, line)
+            notify(f"Put back {len(lines)} protected crate(s) or playlist(s); see the harness log.")
+    except Exception:
+        log.exception("%s Mixxx: checking crates and playlists failed", when)
+        notify("Checking protected crates and playlists failed; see the harness log.")
+
+
+def _pin_differs(con, kind: str, i: int, tracks: list) -> bool:
+    known = lists._known(con, (t if kind == "crates" else t[0] for t in tracks))
+    if kind == "crates":
+        return set(tracks) & known != set(lists.crate_tracks(con, i))
+    return [r[:2] for r in tracks if r[0] in known] != [r[:2] for r in lists.playlist_tracks(con, i)]
+
+
+def _restore(cfg: Config, auto: list, pins: list, prot: dict) -> list[str]:
+    """One transaction: put back `auto`, then re-pin `pins`. Returns what to log."""
+    lines, moved = [], []
+    with closing(db.connect(cfg.mixxx_db, write=True)) as con, db.write(con):
+        for kind, old, data in auto:
+            new, name, n = (lists.restore_crate if kind == "crate" else lists.restore_playlist)(con, old, data)
+            lines.append(f"restore {kind} {name!r} (id {new}{'' if new == old else f', was {old}'}, {n} tracks)")
+            if new != old:
+                moved.append((kind + "s", old, new))
+        for kind, i, tracks in pins:
+            i = next((new for k, old, new in moved if (k, old) == (kind, i)), i)
+            back, out = (lists.pin_crate if kind == "crates" else lists.pin_playlist)(con, i, tracks)
+            if back or out:
+                lines.append(f"pin {kind[:-1]} id {i}: put back {back} track(s), took out {out}")
+    for kind, old, new in moved:  # protection follows the item to its new id
+        e = prot[kind].pop(old)
+        set_protection(cfg, kind, old, "off")
+        set_protection(cfg, kind, new, e["level"], e.get("tracks"), e.get("date_created"))
+    return lines
+
+
+def take_snapshot(cfg: Config) -> None:
+    """After a mod pass: what the next guard_lists() compares against. Never raises."""
+    try:
+        with closing(db.connect(cfg.mixxx_db)) as con:
+            lists.write_json(cfg.state_dir / "lists.json", lists.snapshot(con))
+    except Exception:
+        log.exception("snapshot of crates and playlists failed")
+
+
+def deleted(cfg: Config) -> list[dict]:
+    """Deletions waiting on the dashboard: {"kind", "id", "data", "noticed"}, oldest first."""
+    return lists.read_json(cfg.state_dir / "deleted.json", [])
+
+
+def restore_deleted(cfg: Config, index: int) -> str:
+    """Put back one entry of deleted() (dashboard: Restore). Mixxx and launches must be closed."""
+    if db.mixxx_running() or read_progress(cfg.state_dir / "launch.json"):
+        raise RuntimeError("Mixxx or a launch is running; close Mixxx first")
+    entries = deleted(cfg)
+    e = entries[index]
+    db.backup_kept(cfg.mixxx_db, cfg.backup_dir, "restore", cfg.backups_kept)
+    with closing(db.connect(cfg.mixxx_db, write=True)) as con, db.write(con):
+        new, name, n = (lists.restore_crate if e["kind"] == "crate" else lists.restore_playlist)(con, e["id"], e["data"])
+    line = f"restore {e['kind']} {name!r} (id {new}{'' if new == e['id'] else ', was ' + str(e['id'])}, {n} tracks)"
+    mods.log_action(cfg.actions_log, "harness", line)
+    let_go(cfg, index)
+    return line
+
+
+def let_go(cfg: Config, index: int) -> None:
+    entries = deleted(cfg)
+    del entries[index]
+    lists.write_json(cfg.state_dir / "deleted.json", entries)
 
 
 def notify(message: str) -> None:
@@ -188,7 +306,9 @@ def _launch(cfg: Config) -> int:
     logging.getLogger().addHandler(progress)
     try:
         progress.step(1, "Applying mod changes before Mixxx opens")
+        guard_lists(cfg, "before")  # deletions since the last snapshot: Mixxx run without the harness
         apply_mods(cfg, "before")  # backs up first whenever a mod may write
+        take_snapshot(cfg)
         progress.step(2, "Opening Mixxx")
         stop, threads = start_live(cfg)
         try:
@@ -199,7 +319,9 @@ def _launch(cfg: Config) -> int:
                 t.join(timeout=10)
         log.info("Mixxx exited with %s", code)
         progress.step(3, "Applying mod changes after Mixxx closed")
+        guard_lists(cfg, "after")  # deleted in Mixxx this session
         apply_mods(cfg, "after")
+        take_snapshot(cfg)
     finally:
         logging.getLogger().removeHandler(progress)
         progress.path.unlink(missing_ok=True)

@@ -67,10 +67,10 @@ class Live(unittest.TestCase):
         self.assertEqual(log.read_text().count("create crate"), 1)
 
     def test_a_protected_crate_is_never_rewritten(self):
-        guarded = set()
+        guarded = {self.crate: "restore"}  # restore only: a mod may still rewrite it
         w = live.LiveWriter(self.db, LiveMod(), set, lambda: guarded)
         self.assertTrue(w.set_crate("Suggested next", [2]))
-        guarded.add(self.crate)  # protected on the dashboard while Mixxx runs
+        guarded[self.crate] = "keep"  # raised on the dashboard while Mixxx runs
         with self.assertLogs("mixxx_harness.live", "WARNING") as logs:
             self.assertTrue(w.set_crate("Suggested next", [3]))
             self.assertTrue(w.set_crate("Suggested next", [4]))

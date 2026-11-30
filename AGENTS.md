@@ -20,8 +20,10 @@ the harness. The harness refuses anything outside what a mod claims.
 - **Mixxx 2.5.6 only (schema 39).** `mixxx_harness/schema_39.sql` is the schema. Don't
   guess column names or meanings from other Mixxx versions or from memory; check that file
   and the "Verified facts" section of README.md.
-- **Crates the user protects are off limits** for removals, deletion and live rewrites,
-  whatever you claim (README, promise 8). Expect those writes to be refused; don't retry them.
+- **Crates the user protects are off limits**, whatever you claim (README, promise 8): at
+  `stay` no deleting; at `keep` no removing, deleting or live rewriting; at `freeze` or `pin`
+  no change at all.
+  Expect those writes to be refused; don't retry them. Never write to playlists.
 - **Claim exactly what you change** in `Owns`. A change outside the claim makes the harness
   skip your whole mod. `other_crates`, `tracks` and `new_cues` may be claimed by one mod at
   most, so don't claim them unless you need them.

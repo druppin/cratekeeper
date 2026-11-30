@@ -69,8 +69,8 @@ Config is optional: `~/.config/mixxx-harness/config.toml` (or `$MIXXX_HARNESS_CO
 (`<state_dir>/host.log`) and a desktop notification. To switch a mod off, untick it on the
 dashboard's Harness tab (saved in `<state_dir>/disabled_mods.json`); it isn't even imported
 from the next launch on. A mod that fails to import is skipped with a warning; the others run.
-A live mod you untick stops at its next update, while Mixxx runs. The "Protected crates" tab
-lists every crate with a tick box, and which mod manages it; see promise 8. If a mod hangs before Mixxx
+A live mod you untick stops at its next update, while Mixxx runs. The "Crates & playlists" tab
+sets protection levels and lists deleted crates and playlists to restore; see promise 8. If a mod hangs before Mixxx
 opens, the dashboard's "Cancel launch" button stops that launch (an unfinished write rolls back);
 untick the mod and open Mixxx again.
 
@@ -113,13 +113,29 @@ Nothing goes in the core that isn't one of these.
    its writes outside that: "one writer per thing", enforced. Done: `mods.Owns`,
    `mods.vet()` (a conflict skips the mods
    involved, with a warning; the rest run), `mods.check()`.
-8. **Crates you protect stay whole.** On the dashboard's "Protected crates" tab you tick
-   crates (saved by id in `<state_dir>/protected_crates.json`, so renaming one in Mixxx keeps
-   it). Whatever a mod claims, no mod may remove tracks from a protected crate or delete it,
-   and live mods don't rewrite it; such a change is refused and the mod skipped with a
-   warning (`host.log` and a notification). Mods may still add tracks. Hiding a track keeps it
-   in protected crates. A damaged settings file stops the mod pass rather than run unprotected.
-   Done: `host.protected()`, `mods.check()`, `mods.Session`, `live.LiveWriter`.
+8. **Crates and playlists you protect stay.** On the dashboard's "Crates & playlists" tab each
+   one gets a level, each including the ones before it:
+   - **restore**: if it's deleted (in Mixxx, or outside the harness), it's put back with its tracks
+     before Mixxx next opens, or right after it closes. Logged as `harness: restore crate ...`.
+   - **stay** (crates): no mod may delete it; tracks can still be added and removed, by you
+     and by mods.
+   - **keep**: no mod may remove tracks from it, delete it or rewrite it live; adding is fine.
+     Hiding a track keeps it in the crate.
+   - **freeze**: no mod may change it at all.
+   - **pin**: its track list as it was when you pinned it is put back every time, even tracks you
+     removed in Mixxx yourself, and tracks added are taken out. Lower the level to change it.
+
+   Playlists get off, restore or pin (mods can't touch playlists). Anything unprotected that
+   gets deleted waits under "Deleted" on that tab for 30 days: Restore or Let go. How: a
+   snapshot of crates and playlists after each mod pass (`<state_dir>/lists.json`), compared
+   before the next pass, so a mod's own `delete_crate` never looks like a deletion. Auto DJ
+   (`hidden = 1`) and history playlists (`hidden = 2`, which Mixxx prunes itself) are left out.
+   Levels are kept by id (`<state_dir>/protection.json`), so renaming in Mixxx keeps them; a
+   playlist also by its `date_created`, since Mixxx reuses playlist ids. A restored crate keeps
+   its id; a playlist does if the id is free; a name now taken gets " (restored)". A backup is
+   taken before anything is put back. A damaged settings file stops the pass and notifies you,
+   rather than run unprotected. Done: `mixxx_harness/lists.py`, `host.guard_lists()`,
+   `mods.check()`, `mods.Session`, `live.LiveWriter`.
 
 Also: every write is one transaction (all or nothing), and tests
 use a fixture copy, never the real `mixxxdb.sqlite`.
@@ -218,6 +234,12 @@ each checked against what the mod owns: crate membership (`add_to_crate`, `remov
   does. Mixxx drops hidden tracks from a playlist when it opens that playlist. One difference
   on purpose: Mixxx keeps a hidden track's crate membership (it returns on unhide);
   `remove_track` deletes it, and logs that as destructive.
+- **Playlists** (2026-11-29, a copy of a real 2.5.6 library): `hidden = 0` are yours, `hidden = 1`
+  is the one Auto DJ playlist, `hidden = 2` are history playlists (132 there, one per session).
+  Mixxx set `date_created` on every playlist, all distinct, so id plus `date_created` tells a
+  playlist apart from a later one that reused its id (`Playlists.id` has no AUTOINCREMENT).
+  `mixxx.cfg` has `history_min_tracks_to_keep`: Mixxx prunes short history playlists itself.
+  `crates.id` is AUTOINCREMENT (`sqlite_sequence` row `crates`), so crate ids are never reused.
 - **Cue positions** are samples across all channels (a stereo frame is 2), and can be
   fractional. Hot cues Mixxx writes are type 1 with length 0.
 - **BPM lock**: `library.bpm_lock = 1` is what Mixxx's lock button writes (2026-11-14). Beat

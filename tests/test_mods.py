@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from mixxx_harness import db, mods
+from mixxx_harness import db, lists, mods
 from mixxx_harness.mods import Change, Owns
 from mixxx_harness.testing import make_db
 
@@ -267,13 +267,14 @@ class Protected(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.log = self.tmp / "actions.log"
+        self.level = "keep"
         owns = Owns(crates=frozenset({"Gig", "Other"}))
         self.run_mods([FakeMod("s", owns, [Change("add_to_crate", t, crate=c) for c in ("Gig", "Other") for t in (1, 2)])])
         self.gig = db.crate_id(db.connect(self.db), "Gig")
 
     def run_mods(self, ms, dry_run=False):
-        return mods.run(self.db, ms, self.tmp / "bk", self.log, dry_run=dry_run, protected={self.gig} if
-                        hasattr(self, "gig") else set())
+        return mods.run(self.db, ms, self.tmp / "bk", self.log, dry_run=dry_run,
+                        protected={self.gig: self.level} if hasattr(self, "gig") else {})
 
     def members(self, crate):
         return sorted(db.crate_members(db.connect(self.db), crate))
@@ -283,7 +284,7 @@ class Protected(unittest.TestCase):
         for bad in (Change("remove_from_crate", 1, crate="Gig"), Change("delete_crate", crate="Gig")):
             for dry in (True, False):
                 _, warnings = self.run_mods([FakeMod("s", owns, [bad])], dry_run=dry)
-                self.assertIn("'Gig' is protected", warnings[0])
+                self.assertIn("'Gig' is protected (keep)", warnings[0])
         con = db.connect(self.db, write=True)
         with db.write(con):  # renamed in Mixxx: still protected, it's kept by id
             con.execute("UPDATE crates SET name = 'Gig 2027' WHERE id = ?", (self.gig,))
@@ -296,6 +297,24 @@ class Protected(unittest.TestCase):
     def test_hiding_a_track_keeps_it_in_protected_crates(self):
         self.run_mods([FakeMod("s", Owns(tracks=True), [Change("remove_track", 1)])])
         self.assertEqual((self.members("Gig"), self.members("Other")), ([1, 2], [2]))
+
+    def test_each_level(self):
+        owns = Owns(crates=frozenset({"Gig"}))
+        add, remove = Change("add_to_crate", 1, crate="Gig"), Change("remove_from_crate", 1, crate="Gig")
+        delete = Change("delete_crate", crate="Gig")  # s made it: allowed unless protected
+        expect = {"off": (True, True, True), "restore": (True, True, True), "stay": (True, True, False),
+                  "keep": (True, False, False), "freeze": (False, False, False), "pin": (False, False, False)}
+        self.assertEqual(tuple(expect), lists.LEVELS)
+        for level, (may_add, may_remove, may_delete) in expect.items():
+            self.level = level
+            for ch, ok in ((add, may_add), (remove, may_remove), (delete, may_delete)):
+                _, warnings = self.run_mods([FakeMod("s", owns, [ch])], dry_run=True)
+                self.assertEqual(warnings == [], ok, (level, ch.kind, warnings))
+
+    def test_hiding_keeps_tracks_only_from_keep_up(self):
+        self.level = "restore"
+        self.run_mods([FakeMod("s", Owns(tracks=True), [Change("remove_track", 1)])])
+        self.assertEqual(self.members("Gig"), [2])
 
     def test_session_refused_too(self):
         class S:

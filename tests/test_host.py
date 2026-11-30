@@ -137,44 +137,57 @@ class Host(unittest.TestCase):
                          ["skipped x: crate 'Y' is also claimed by z", "s: 1 change(s)", "  track 1: add to crate 'Next'"])
         self.assertEqual(self.cfg.mixxx_db.read_bytes(), before)
 
-    def test_protected_crates_file(self):
-        self.assertEqual(host.protected(self.cfg), set())
-        host.set_protected(self.cfg, 7, True)
-        host.set_protected(self.cfg, 9, True)
-        host.set_protected(self.cfg, 7, False)
-        self.assertEqual(host.protected(self.cfg), {9})
-        (self.cfg.state_dir / "protected_crates.json").write_text("{oops")
-        with self.assertRaises(ValueError):
-            host.protected(self.cfg)  # damaged: the pass stops, protection never silently off
-        (self.cfg.state_dir / "protected_crates.json").write_text('["Gig"]')
-        with self.assertRaises(ValueError):
-            host.protected(self.cfg)
+    def test_protection_file(self):
+        self.assertEqual(host.protected(self.cfg), {})
+        host.set_protection(self.cfg, "crates", 7, "keep")
+        host.set_protection(self.cfg, "crates", 9, "pin", [1, 2])
+        host.set_protection(self.cfg, "playlists", 3, "restore", created="2026-11-29 20:00:00")
+        host.set_protection(self.cfg, "crates", 7, "off")
+        self.assertEqual(host.protected(self.cfg), {9: "pin"})
+        self.assertEqual(host.protection(self.cfg)["crates"][9]["tracks"], [1, 2])
+        for bad in (("playlists", 3, "keep", None, "d"), ("crates", 1, "pin", None), ("crates", 1, "keep", [1]),
+                    ("playlists", 3, "restore", None, None)):
+            with self.assertRaises(ValueError):
+                host.set_protection(self.cfg, *bad)
+        for damaged in ("{oops", '["Gig"]', '{"crates": {"1": {"level": "max"}}}'):
+            (self.cfg.state_dir / "protection.json").write_text(damaged)
+            with self.assertRaises(ValueError):
+                host.protected(self.cfg)  # the pass stops: protection never silently off
 
     @unittest.skipIf(QApplication is None, "needs PySide6 (uv sync, dev group)")
-    def test_protected_crates_tab(self):
-        from PySide6.QtCore import Qt
+    def test_crates_and_playlists_tab(self):
         from mixxx_harness import dashboard
         app = QApplication.instance() or QApplication([])
         con = db.connect(self.cfg.mixxx_db, write=True)
         with mock.patch.object(db, "mixxx_running", return_value=False), db.write(con):
             for name in ("House", "Gig", "~Suggested next"):
                 db.add_to_crate(con, name, 1)
+            con.execute("INSERT INTO Playlists (id, name, position, hidden, date_created) VALUES (5, 'Set', 1, 0, 'd'),"
+                        " (6, 'Auto DJ', 0, 1, 'e')")
+            con.execute("INSERT INTO PlaylistTracks (playlist_id, track_id, position) VALUES (5, 1, 1)")
         con.close()
-        host.set_protected(self.cfg, db.crate_id(db.connect(self.cfg.mixxx_db), "Gig"), True)
-        tab = dashboard.ProtectedCrates(self.cfg, [FakeMod("sn", Owns(crate_prefixes=frozenset({"~"})), [])])
+        gig = db.crate_id(db.connect(self.cfg.mixxx_db), "Gig")
+        host.set_protection(self.cfg, "crates", gig, "keep")
+        tab = dashboard.CratesAndPlaylists(self.cfg, [FakeMod("sn", Owns(crate_prefixes=frozenset({"~"})), [])])
         tab.load()
-        items = {tab.list.item(i).text(): tab.list.item(i) for i in range(tab.list.count())}
-        self.assertEqual(list(items), ["Gig  (1 track)", "House  (1 track)", "~Suggested next  (1 track)  · managed by sn"])
-        self.assertEqual(items["Gig  (1 track)"].checkState(), Qt.CheckState.Checked)
-        items["House  (1 track)"].setCheckState(Qt.CheckState.Checked)
-        self.assertEqual(len(host.protected(self.cfg)), 2)
-        self.assertIn("House is protected", tab.said.text())
+        rows = {tab.table.item(r, 0).text(): r for r in range(tab.table.rowCount())}
+        self.assertEqual(list(rows), ["Gig", "House", "~Suggested next  · managed by sn", "Set"])  # no Auto DJ
+        level = lambda name: tab.table.cellWidget(rows[name], 3)
+        self.assertEqual(level("Gig").currentText(), "keep")
+        self.assertEqual([level("Set").itemText(i) for i in range(level("Set").count())], ["off", "restore", "pin"])
+        level("House").setCurrentText("pin")
+        self.assertEqual(host.protection(self.cfg)["crates"][db.crate_id(db.connect(self.cfg.mixxx_db), "House")],
+                         {"level": "pin", "tracks": [1]})
+        self.assertIn("House: pin", tab.said.text())
+        level("Set").setCurrentText("pin")
+        self.assertEqual(host.protection(self.cfg)["playlists"][5]["tracks"], [[1, 1, None]])
         tab.find.setText("hou")
-        self.assertEqual([t for t, i in items.items() if not i.isHidden()], ["House  (1 track)"])
+        self.assertEqual([n for n, r in rows.items() if not tab.table.isRowHidden(r)], ["House"])
         tab.find.setText("")
-        items["Gig  (1 track)"].setCheckState(Qt.CheckState.Unchecked)
+        level("Gig").setCurrentText("off")
         tab.only.setChecked(True)
-        self.assertEqual([t for t, i in items.items() if not i.isHidden()], ["House  (1 track)"])
+        self.assertEqual([n for n, r in rows.items() if not tab.table.isRowHidden(r)], ["House", "Set"])
+        self.assertTrue(tab.gone_box.isHidden())  # nothing deleted
         tab.close()
         app.processEvents()
 
@@ -259,7 +272,7 @@ class Host(unittest.TestCase):
         ms = [FakeMod("good", Owns(crates=frozenset({"Next"})), [], page=lambda: QLabel("hello")),
               FakeMod("bad", Owns(), [], page=broken), FakeMod("plain", Owns(), [])]
         w = dashboard.Dashboard(self.cfg, ms, ["skipped x: test"])
-        self.assertEqual([w.tabText(i) for i in range(w.count())], ["Harness", "Protected crates", "good", "bad"])
+        self.assertEqual([w.tabText(i) for i in range(w.count())], ["Harness", "Crates & playlists", "good", "bad"])
         home = " | ".join(l.text() for l in w.widget(0).findChildren(QLabel))
         self.assertIn("Mixxx is closed — safe to launch", home)
         self.assertIn("schema 39", home)
