@@ -21,7 +21,7 @@ Open a pull request that adds one row to the table above. Before you do, check t
 
 - it's a pip package with a `cratekeeper.mods` entry point (README.md, "Writing a mod");
 - it claims only what it changes in `Owns`, and the row lists that claim;
-- it pins a Cratekeeper tag (`cratekeeper @ git+https://github.com/druppin/cratekeeper@v0.8.0`),
+- it pins a Cratekeeper tag (`cratekeeper @ git+https://github.com/druppin/cratekeeper@v0.9.0`),
   not `main`, and the row says which;
 - it has a GPL-compatible license (Cratekeeper is GPL-2.0-or-later);
 - it publishes each version as a GitHub Release tagged `vX.Y.Z`, so the dashboard's

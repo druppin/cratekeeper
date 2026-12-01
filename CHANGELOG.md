@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.0 (2026-12-01)
+
+The mixxx-harness names are gone; every known mod has moved to Cratekeeper.
+
+- Only the `cratekeeper.mods` entry-point group is read; `import mixxx_harness` no longer works.
+- Config and state are only looked for under the `cratekeeper` names: `~/.config/cratekeeper/`,
+  `~/.local/state/cratekeeper/` (move a `mixxx-harness` folder there if you have one), and
+  `$CRATEKEEPER_CONFIG`, `$CRATEKEEPER_ENV`.
+- The menu's environment must be named `cratekeeper-env` (in its `pyproject.toml`) for the
+  dashboard to update it.
+
 ## 0.8.0 (2026-12-01)
 
 Cratekeeper (formerly mixxx-harness), and performance and maintenance modes.

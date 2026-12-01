@@ -51,21 +51,14 @@ class Config:
         return self.state_dir / "backups"
 
 
-def _or_old(new: str) -> str:
-    """The pre-rename mixxx-harness path instead, if only that one exists: nothing is moved or lost."""
-    old = new.replace("cratekeeper", "mixxx-harness")
-    return old if not Path(os.path.expanduser(new)).exists() and Path(os.path.expanduser(old)).exists() else new
-
-
 def load_config(path: str | None = None) -> Config:
-    path = Path(os.path.expanduser(path or os.environ.get("CRATEKEEPER_CONFIG")
-                                   or os.environ.get("MIXXX_HARNESS_CONFIG") or _or_old(DEFAULT_CONFIG)))
+    path = Path(os.path.expanduser(path or os.environ.get("CRATEKEEPER_CONFIG", DEFAULT_CONFIG)))
     raw = tomllib.loads(path.read_text()) if path.is_file() else {}
     unknown = set(raw) - {"mixxx_db", "mixxx_cmd", "state_dir", "actions_log", "backups_kept", "live_mods"}
     if unknown:
         raise ValueError(f"{path}: unknown keys {sorted(unknown)}")
     default_state = "~/AppData/Local/cratekeeper" if os.name == "nt" else "~/.local/state/cratekeeper"
-    state = Path(os.path.expanduser(raw.get("state_dir", _or_old(default_state))))
+    state = Path(os.path.expanduser(raw.get("state_dir", default_state)))
     return Config(
         mixxx_db=Path(os.path.expanduser(raw.get("mixxx_db", "~/.mixxx/mixxxdb.sqlite"))),
         mixxx_cmd=[os.path.expanduser(a) for a in shlex.split(raw.get("mixxx_cmd", "mixxx"))],

@@ -133,14 +133,8 @@ class Mods(unittest.TestCase):
         m = FakeMod("s", Owns(), [])
         ep = mock.Mock(load=mock.Mock(return_value=m))
         with mock.patch.object(mods, "entry_points", return_value=[ep]) as eps:
-            self.assertEqual(mods.load(), ([m], []))  # in both groups, loaded once
-        self.assertEqual(eps.call_args_list, [mock.call(group="cratekeeper.mods"), mock.call(group="mixxx_harness.mods")])
-
-    def test_old_import_name_gives_the_same_modules(self):
-        import mixxx_harness.mods
-        from mixxx_harness import testing
-        self.assertIs(mixxx_harness.mods, mods)
-        self.assertIs(testing.make_db, __import__("cratekeeper.testing").testing.make_db)
+            self.assertEqual(mods.load(), ([m], []))
+        eps.assert_called_once_with(group="cratekeeper.mods")
 
     def test_load_skips_disabled_and_broken(self):
         m = FakeMod("s", Owns(), [])

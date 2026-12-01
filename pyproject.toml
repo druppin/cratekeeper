@@ -1,6 +1,6 @@
 [project]
 name = "cratekeeper"
-version = "0.8.0"
+version = "0.9.0"
 description = "The one way into Mixxx's mixxxdb.sqlite: writes only while Mixxx is closed, verified schema, backups"
 license = "GPL-2.0-or-later"
 license-files = ["LICENSE"]
@@ -18,7 +18,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["cratekeeper", "mixxx_harness"]
+packages = ["cratekeeper"]
 
 [tool.setuptools.package-data]
 cratekeeper = ["*.sql"]

@@ -74,8 +74,8 @@ def owns_text(owns) -> tuple[str, str]:
 
 def tidy_summary(text: str) -> str:
     """A package summary without the "a cratekeeper mod" every mod says: this list is all mods."""
-    text = re.sub(r",? as an? (?:cratekeeper|mixxx-harness) mod\.?$", "", text.strip(), flags=re.I)
-    rest = re.sub(r"^an? (?:cratekeeper|mixxx-harness) mod (that|which|to) ", "", text, flags=re.I)
+    text = re.sub(r",? as an? cratekeeper mod\.?$", "", text.strip(), flags=re.I)
+    rest = re.sub(r"^an? cratekeeper mod (that|which|to) ", "", text, flags=re.I)
     return rest[:1].upper() + rest[1:] if rest != text else text
 
 

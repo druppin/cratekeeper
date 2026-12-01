@@ -37,7 +37,6 @@ from cratekeeper.lists import at_least
 
 log = logging.getLogger("cratekeeper.mods")
 GROUP = "cratekeeper.mods"
-OLD_GROUP = "mixxx_harness.mods"  # shortcut: still read for mods published before the rename; drop with mixxx_harness/
 KINDS = {"add_to_crate", "remove_from_crate", "update_metadata", "remove_track", "delete_crate"}
 CRATE_KINDS = {"add_to_crate", "remove_from_crate", "delete_crate"}
 DESTRUCTIVE = {"remove_from_crate", "remove_track", "delete_crate"}
@@ -79,11 +78,10 @@ class Hidden:
 def load(disabled=()) -> tuple[list, list[str]]:
     """Every installed mod that may run, and a warning for each one skipped. `disabled` holds
     entry-point names the user switched off: those aren't even imported."""
-    found, warnings, seen = [], [], set()
-    for ep in [*entry_points(group=GROUP), *entry_points(group=OLD_GROUP)]:
-        if ep.name in disabled or ep.name in seen:  # a mod in both groups loads once
+    found, warnings = [], []
+    for ep in entry_points(group=GROUP):
+        if ep.name in disabled:
             continue
-        seen.add(ep.name)
         try:
             found.append(ep.load())
         except Exception as e:  # one broken install mustn't stop the others

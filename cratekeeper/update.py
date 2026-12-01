@@ -31,13 +31,13 @@ class Busy(RuntimeError):
 def env_dir() -> Path | None:
     """The menu's Cratekeeper environment, if that's what this Python runs from; else None (a dev checkout).
     $CRATEKEEPER_ENV names another one instead: a dev dashboard testing updates on a staging copy."""
-    named = os.environ.get("CRATEKEEPER_ENV") or os.environ.get("MIXXX_HARNESS_ENV")  # the old name too
-    project = Path(os.path.expanduser(named)) if named else Path(sys.prefix).parent
+    project = Path(os.path.expanduser(os.environ["CRATEKEEPER_ENV"])) if os.environ.get("CRATEKEEPER_ENV") \
+        else Path(sys.prefix).parent
     try:
         text = (project / "pyproject.toml").read_text()
     except OSError:
         return None
-    return project if re.search(r'^name = "(cratekeeper|mixxx-harness)-env"', text, re.M) else None
+    return project if re.search(r'^name = "cratekeeper-env"', text, re.M) else None
 
 
 def _tag_re(package: str) -> re.Pattern:

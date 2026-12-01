@@ -58,18 +58,6 @@ class Host(unittest.TestCase):
         with self.assertRaises(ValueError):
             host.load_config(str(bad))
 
-    def test_pre_rename_dirs_are_used_until_new_ones_exist(self):
-        home = self.tmp / "home"
-        (home / ".config/mixxx-harness").mkdir(parents=True)
-        (home / ".config/mixxx-harness/config.toml").write_text("backups_kept = 3\n")
-        (home / ".local/state/mixxx-harness").mkdir(parents=True)
-        with mock.patch.dict(os.environ, {"HOME": str(home)}):
-            os.environ.pop("CRATEKEEPER_CONFIG", None); os.environ.pop("MIXXX_HARNESS_CONFIG", None)
-            cfg = host.load_config()
-            self.assertEqual((cfg.backups_kept, cfg.state_dir), (3, home / ".local/state/mixxx-harness"))
-            (home / ".local/state/cratekeeper").mkdir()
-            self.assertEqual(host.load_config().state_dir, home / ".local/state/cratekeeper")
-
     def test_launch_applies_before_and_after_mixxx(self):
         seen, steps = [], []
 
