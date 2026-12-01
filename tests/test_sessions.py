@@ -5,9 +5,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from mixxx_harness import db, mods
-from mixxx_harness.mods import Change, Owns, Refused
-from mixxx_harness.testing import make_db
+from cratekeeper import db, mods
+from cratekeeper.mods import Change, Owns, Refused
+from cratekeeper.testing import make_db
 
 OWNS_TRACKS = Owns(other_crates=True, fields=frozenset({"genre"}), tracks=True)
 

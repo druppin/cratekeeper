@@ -1,7 +1,7 @@
-"""The dashboard: one tab per mod that offers a page, plus a Harness tab: whether it's safe to
-launch, one row per mod (switch, what it is, what it claims, its state), and harness updates; and
+"""The dashboard: one tab per mod that offers a page, plus a Cratekeeper tab: whether it's safe to
+launch, one row per mod (switch, what it is, what it claims, its state), and Cratekeeper updates; and
 Crate and Playlist protection tabs (levels, hiding, deleted ones to restore). A mod offers a page with an optional method
-`page() -> QWidget`. Needs PySide6 (`pip install mixxx-harness[gui]`)."""
+`page() -> QWidget`. Needs PySide6 (`pip install cratekeeper[gui]`)."""
 import os
 import re
 import sys
@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QGridLayout, 
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QProgressBar, QPushButton, QTableWidget,
                                QTableWidgetItem, QTabWidget, QTextBrowser, QVBoxLayout, QWidget)
 
-from mixxx_harness import db, host, lists, mods, update
+from cratekeeper import db, host, lists, mods, update
 
 # shortcut: Mixxx doesn't say when its window is up, so step 2 counts as done after this. Use a real signal if Mixxx gains one.
 MIXXX_OPENS_WITHIN = 60  # seconds; it took ~35 s on 2026-11-14
@@ -26,7 +26,7 @@ LEVELS = {"ok": "#3fb950", "busy": "#58a6ff", "warn": "#d29922", "bad": "#f85149
 
 
 def status(cfg) -> tuple[str, str, str]:
-    """(level, headline, detail) for the top of the Harness tab. The headline says it in words;
+    """(level, headline, detail) for the top of the Cratekeeper tab. The headline says it in words;
     the colour only repeats it."""
     try:
         con = db.connect(cfg.mixxx_db)
@@ -47,7 +47,7 @@ def status(cfg) -> tuple[str, str, str]:
     if s:
         return "busy", "Mixxx is launching", detail
     if running:
-        return "warn", "Mixxx is open, but not through the harness: mods wait until it closes", detail
+        return "warn", "Mixxx is open, but not through Cratekeeper: mods wait until it closes", detail
     return "ok", "Mixxx is closed — safe to launch", detail
 
 
@@ -73,9 +73,9 @@ def owns_text(owns) -> tuple[str, str]:
 
 
 def tidy_summary(text: str) -> str:
-    """A package summary without the "a mixxx-harness mod" every mod says: this list is all mods."""
-    text = re.sub(r",? as an? mixxx-harness mod\.?$", "", text.strip(), flags=re.I)
-    rest = re.sub(r"^an? mixxx-harness mod (that|which|to) ", "", text, flags=re.I)
+    """A package summary without the "a cratekeeper mod" every mod says: this list is all mods."""
+    text = re.sub(r",? as an? (?:cratekeeper|mixxx-harness) mod\.?$", "", text.strip(), flags=re.I)
+    rest = re.sub(r"^an? (?:cratekeeper|mixxx-harness) mod (that|which|to) ", "", text, flags=re.I)
     return rest[:1].upper() + rest[1:] if rest != text else text
 
 
@@ -136,7 +136,7 @@ class LaunchProgress(QWidget):
 
 
 class StatusLine(QWidget):
-    """The top of the Harness tab: is it safe to launch, and the log one click away."""
+    """The top of the Cratekeeper tab: is it safe to launch, and the log one click away."""
 
     def __init__(self, cfg):
         super().__init__()
@@ -199,7 +199,7 @@ class ModeSwitch(QWidget):
 
 class ModList(QGroupBox):
     """One row per mod: its switch, name and version, what it is, what it claims, its state.
-    Unticking one stops the harness loading it; the line below says what that did right now."""
+    Unticking one stops Cratekeeper loading it; the line below says what that did right now."""
 
     BADGES = {"on": ("on", "ok"), "live": ("live", "busy"), "off": ("off", None), "problem": ("problem", "bad")}
 
@@ -234,7 +234,7 @@ class ModList(QGroupBox):
         layout = QVBoxLayout(self)
         layout.addLayout(grid)
         if not rows:
-            layout.addWidget(QLabel("No mods installed. MODS.md in the harness repo lists known ones."))
+            layout.addWidget(QLabel("No mods installed. MODS.md in the Cratekeeper repo lists known ones."))
         for w in general:
             warn = plain(w)
             warn.setWordWrap(True)
@@ -262,7 +262,7 @@ def switch_effect(cfg, name, on) -> str:
     """What switching `name` on or off does, given the launch running now (if any)."""
     s = host.read_progress(cfg.state_dir / "launch.json")
     if s and not s.get("sees_switches"):
-        return (f"{name} switched {'on' if on else 'off'}. This Mixxx session was started by an older harness, "
+        return (f"{name} switched {'on' if on else 'off'}. This Mixxx session was started by an older Cratekeeper, "
                 "which doesn't see switches: it applies from the next launch.")
     if not s:
         return f"{name} {'loads' if on else 'won’t load'} from the next launch."
@@ -276,9 +276,9 @@ def switch_effect(cfg, name, on) -> str:
 
 
 class Updates(QWidget):
-    """One row: the installed harness and GitHub-pinned mods, Check for updates, and a quiet roll back
+    """One row: the installed Cratekeeper and GitHub-pinned mods, Check for updates, and a quiet roll back
     link. Newer releases' notes and one Install for all of them appear below it. Only in the menu's
-    harness environment (update.env_dir()); a dev checkout says so."""
+    Cratekeeper environment (update.env_dir()); a dev checkout says so."""
 
     def __init__(self, cfg):
         super().__init__()
@@ -311,14 +311,14 @@ class Updates(QWidget):
 
     def show_installed(self):
         if not self.env:
-            self.status.setText("This isn't the menu's harness environment (a development copy?), so updates are off here.")
+            self.status.setText("This isn't the menu's Cratekeeper environment (a development copy?), so updates are off here.")
             self.check.hide()
             self.back.hide()
             return
-        self.staging = bool(os.environ.get("MIXXX_HARNESS_ENV"))
-        mods = [f"{p} {update.current_tag(self.env, p)}" for p in update.pinned(self.env) if p != update.HARNESS]
+        self.staging = bool(os.environ.get("CRATEKEEPER_ENV"))
+        mods = [f"{p} {update.current_tag(self.env, p)}" for p in update.pinned(self.env) if p != update.PACKAGE]
         self.status.setText((f"STAGING TEST ({self.env}): " if self.staging else "") +
-                            f"Harness {update.current_tag(self.env)}" + (f" · mods: {', '.join(mods)}" if mods else ""))
+                            f"Cratekeeper {update.current_tag(self.env)}" + (f" · mods: {', '.join(mods)}" if mods else ""))
         prev = update.can_roll_back(self.env)
         self.back.setText(f"roll back to {prev}")
         self.back.setVisible(bool(prev))
@@ -415,13 +415,13 @@ class ListTab(QWidget):
         title = QLabel(f"{kind[:-1].capitalize()} protection")
         title.setStyleSheet("font-size: 15pt; font-weight: 600;")
         guards = "every mod, and from deletions in Mixxx" if crates else "deletions in Mixxx"
-        built_in = plain(f"Built into the harness, not a mod: it keeps your {kind} safe from {guards}, "
+        built_in = plain(f"Built into Cratekeeper, not a mod: it keeps your {kind} safe from {guards}, "
                          "whichever mods you install.")
         built_in.setStyleSheet("color: palette(placeholder-text);")
         about = QLabel(ABOUT[kind] + (" <b>Hide</b> takes a crate out of Mixxx until you show it again, and "
                                       "keeps its tracks out of every mod's crates (Suggested next too)."
                                       if crates else "") +
-                      " In performance mode (Harness tab), mods may hide some from Mixxx; maintenance mode shows all.")
+                      " In performance mode (Cratekeeper tab), mods may hide some from Mixxx; maintenance mode shows all.")
         about.setWordWrap(True)
         self.find = QLineEdit(placeholderText=f"Find a {kind[:-1]}", clearButtonEnabled=True)
         self.find.textChanged.connect(self.filter)
@@ -684,7 +684,7 @@ class ListTab(QWidget):
 class Dashboard(QTabWidget):
     def __init__(self, cfg, installed, warnings):
         super().__init__()
-        self.setWindowTitle("Mixxx harness")
+        self.setWindowTitle("Cratekeeper")
         self.resize(1000, 700)
         home = QWidget()
         layout = QVBoxLayout(home)
@@ -695,10 +695,10 @@ class Dashboard(QTabWidget):
         layout.addWidget(ModList(cfg, installed, warnings))
         layout.addStretch()
         layout.addWidget(Updates(cfg))
-        self.addTab(home, "Harness")
+        self.addTab(home, "Cratekeeper")
         for kind, tab in (("crates", ListTab(cfg, "crates", installed)), ("playlists", ListTab(cfg, "playlists"))):
             self.addTab(tab, f"{kind[:-1].capitalize()} protection")
-            self.setTabToolTip(self.count() - 1, f"Part of the harness: protection levels for your {kind}, "
+            self.setTabToolTip(self.count() - 1, f"Part of Cratekeeper: protection levels for your {kind}, "
                                                  "and deleted ones to restore")
         for m in installed:
             if hasattr(m, "page"):
@@ -710,8 +710,8 @@ class Dashboard(QTabWidget):
 
 def main(cfg) -> int:
     app = QApplication.instance() or QApplication(sys.argv)
-    app.setApplicationName("Mixxx harness")
-    app.setDesktopFileName("mixxx-harness-dashboard")  # KDE takes the window's icon from that menu entry
+    app.setApplicationName("Cratekeeper")
+    app.setDesktopFileName("cratekeeper-dashboard")  # KDE takes the window's icon from that menu entry
     installed, warnings = mods.load(host.disabled(cfg))
     window = Dashboard(cfg, installed, warnings)
     window.show()

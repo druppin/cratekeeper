@@ -9,9 +9,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from mixxx_harness import db, host, mods
-from mixxx_harness.mods import Change, Owns
-from mixxx_harness.testing import make_db
+from cratekeeper import db, host, mods
+from cratekeeper.mods import Change, Owns
+from cratekeeper.testing import make_db
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
@@ -48,7 +48,7 @@ class Host(unittest.TestCase):
         self.addCleanup(notify.stop)
 
     def test_config_defaults_and_unknown_keys(self):
-        with mock.patch.dict(os.environ, {"MIXXX_HARNESS_CONFIG": str(self.tmp / "none.toml")}):
+        with mock.patch.dict(os.environ, {"CRATEKEEPER_CONFIG": str(self.tmp / "none.toml")}):
             cfg = host.load_config()
         self.assertEqual(cfg.mixxx_db, Path.home() / ".mixxx/mixxxdb.sqlite")
         self.assertEqual(cfg.mixxx_cmd, ["mixxx"])
@@ -57,6 +57,18 @@ class Host(unittest.TestCase):
         bad.write_text('mixx_db = "typo"\n')
         with self.assertRaises(ValueError):
             host.load_config(str(bad))
+
+    def test_pre_rename_dirs_are_used_until_new_ones_exist(self):
+        home = self.tmp / "home"
+        (home / ".config/mixxx-harness").mkdir(parents=True)
+        (home / ".config/mixxx-harness/config.toml").write_text("backups_kept = 3\n")
+        (home / ".local/state/mixxx-harness").mkdir(parents=True)
+        with mock.patch.dict(os.environ, {"HOME": str(home)}):
+            os.environ.pop("CRATEKEEPER_CONFIG", None); os.environ.pop("MIXXX_HARNESS_CONFIG", None)
+            cfg = host.load_config()
+            self.assertEqual((cfg.backups_kept, cfg.state_dir), (3, home / ".local/state/mixxx-harness"))
+            (home / ".local/state/cratekeeper").mkdir()
+            self.assertEqual(host.load_config().state_dir, home / ".local/state/cratekeeper")
 
     def test_launch_applies_before_and_after_mixxx(self):
         seen, steps = [], []
@@ -156,7 +168,7 @@ class Host(unittest.TestCase):
 
     @unittest.skipIf(QApplication is None, "needs PySide6 (uv sync, dev group)")
     def test_crates_and_playlists_tabs(self):
-        from mixxx_harness import dashboard, lists
+        from cratekeeper import dashboard, lists
         app = QApplication.instance() or QApplication([])
         con = db.connect(self.cfg.mixxx_db, write=True)
         with mock.patch.object(db, "mixxx_running", return_value=False), db.write(con):
@@ -254,7 +266,7 @@ class Host(unittest.TestCase):
 
     @unittest.skipIf(QApplication is None, "needs PySide6 (uv sync, dev group)")
     def test_switch_says_what_it_did(self):
-        from mixxx_harness import dashboard
+        from cratekeeper import dashboard
         self.cfg.state_dir.mkdir(parents=True, exist_ok=True)
         self.cfg.live_mods = ("live-one",)
         say = lambda name, on: dashboard.switch_effect(self.cfg, name, on)
@@ -263,13 +275,13 @@ class Host(unittest.TestCase):
         progress.step(2, "Opening Mixxx")
         self.assertEqual(say("x", False), "x is skipped when Mixxx closes.")
         self.assertIn("stops at its next live update", say("live-one", False))
-        progress.state.pop("sees_switches")  # a launch from a harness older than the switches
+        progress.state.pop("sees_switches")  # a launch from a Cratekeeper older than the switches
         progress._write()
-        self.assertIn("older harness", say("x", False))
+        self.assertIn("older Cratekeeper", say("x", False))
 
     @unittest.skipIf(QApplication is None, "needs PySide6 (uv sync, dev group)")
     def test_dashboard_shows_launch_progress(self):
-        from mixxx_harness import dashboard
+        from cratekeeper import dashboard
         app = QApplication.instance() or QApplication([])
         self.cfg.state_dir.mkdir(parents=True)  # launch_lock() makes it in a real launch
         path = self.cfg.state_dir / "launch.json"
@@ -296,8 +308,8 @@ class Host(unittest.TestCase):
         app.processEvents()
 
     @unittest.skipIf(QApplication is None, "needs PySide6 (uv sync, dev group)")
-    def test_harness_tab_rows_and_status(self):
-        from mixxx_harness import dashboard
+    def test_home_tab_rows_and_status(self):
+        from cratekeeper import dashboard
         live = FakeMod("live-one", Owns(crates=frozenset({"A", "B"}), live=True), [])
         plain = FakeMod("plain", Owns(fields=frozenset({"genre"}), tracks=True), [])
         ep = lambda name: mock.Mock(dist=mock.Mock(version="9", metadata={"Summary": f"{name} does things"}))
@@ -316,15 +328,15 @@ class Host(unittest.TestCase):
         self.assertEqual((by["live-one"]["owns"], by["live-one"]["about"]), ("2 crates", "live-one does things"))
         self.assertEqual(by["plain"]["owns"], "1 field · tracks")
         self.assertEqual(general, ["unrelated warning"])
-        self.assertEqual(dashboard.tidy_summary("A mixxx-harness mod that guesses cues"), "Guesses cues")
-        self.assertEqual(dashboard.tidy_summary("A live crate, as a mixxx-harness mod"), "A live crate")
+        self.assertEqual(dashboard.tidy_summary("A cratekeeper mod that guesses cues"), "Guesses cues")
+        self.assertEqual(dashboard.tidy_summary("A live crate, as a cratekeeper mod"), "A live crate")
         self.assertEqual(dashboard.status(self.cfg)[:2], ("ok", "Mixxx is closed — safe to launch"))
         with mock.patch.object(db, "mixxx_running", return_value=True):
-            self.assertEqual(dashboard.status(self.cfg)[0], "warn")  # open, but not through the harness
+            self.assertEqual(dashboard.status(self.cfg)[0], "warn")  # open, but not through Cratekeeper
 
     @unittest.skipIf(QApplication is None, "needs PySide6 (uv sync, dev group)")
     def test_dashboard_shows_mod_pages_and_survives_a_broken_one(self):
-        from mixxx_harness import dashboard
+        from cratekeeper import dashboard
         app = QApplication.instance() or QApplication([])
 
         def broken():
@@ -333,7 +345,7 @@ class Host(unittest.TestCase):
         ms = [FakeMod("good", Owns(crates=frozenset({"Next"})), [], page=lambda: QLabel("hello")),
               FakeMod("bad", Owns(), [], page=broken), FakeMod("plain", Owns(), [])]
         w = dashboard.Dashboard(self.cfg, ms, ["skipped x: test"])
-        self.assertEqual([w.tabText(i) for i in range(w.count())], ["Harness", "Crate protection", "Playlist protection", "good", "bad"])
+        self.assertEqual([w.tabText(i) for i in range(w.count())], ["Cratekeeper", "Crate protection", "Playlist protection", "good", "bad"])
         home = " | ".join(l.text() for l in w.widget(0).findChildren(QLabel))
         self.assertIn("Mixxx is closed — safe to launch", home)
         self.assertIn("schema 39", home)

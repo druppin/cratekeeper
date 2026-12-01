@@ -1,7 +1,7 @@
 """Live writes: the one exception to "write only while Mixxx is closed" (tried against a
 running Mixxx 2.5.6 on 2026-11-13).
 
-Only for a mod that asks (Owns(live=True)) AND that you allow by name in the harness config
+Only for a mod that asks (Owns(live=True)) AND that you allow by name in the Cratekeeper config
 (live_mods = ["suggest-next"]). Such a mod may only set which tracks are in crates it names
 in Owns.crates; no other table or row. Each update is one short transaction that never waits:
 if Mixxx holds a lock, the update is skipped (set_crate returns False) and the mod simply
@@ -16,10 +16,10 @@ import sqlite3
 import threading
 from pathlib import Path
 
-from mixxx_harness import db
-from mixxx_harness.lists import at_least
+from cratekeeper import db
+from cratekeeper.lists import at_least
 
-log = logging.getLogger("mixxx_harness.live")
+log = logging.getLogger("cratekeeper.live")
 
 
 class NotAllowed(PermissionError):
@@ -100,7 +100,7 @@ class LiveWriter:
 def ensure_crates(db_path, mods, live_mods, actions_log) -> None:
     """Before Mixxx starts (Mixxx closed): create every allowed live mod's named crates, so
     live writes only ever touch crate_tracks. Each crate created is logged to actions.log."""
-    from mixxx_harness.mods import created_line, log_action
+    from cratekeeper.mods import created_line, log_action
     live = [m for m in mods if allowed(m, live_mods)]
     if not live:
         return

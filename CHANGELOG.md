@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+**mixxx-harness is now Cratekeeper.** The package is `cratekeeper`, the module `cratekeeper`,
+the repo `druppin/cratekeeper` (GitHub redirects the old URLs).
+
+- Mods: publish under `[project.entry-points."cratekeeper.mods"]`, import `cratekeeper`, and
+  depend on `cratekeeper @ git+https://github.com/druppin/cratekeeper@<tag>`. The old group
+  `mixxx_harness.mods` and `import mixxx_harness` still work for now; the dependency name has
+  to change, because uv won't take a package named `cratekeeper` for `mixxx-harness`.
+- Your data stays where it is: `~/.config/mixxx-harness` and `~/.local/state/mixxx-harness`
+  are used until a `cratekeeper` one exists. `$MIXXX_HARNESS_CONFIG` and `$MIXXX_HARNESS_ENV`
+  still work (now `$CRATEKEEPER_CONFIG`, `$CRATEKEEPER_ENV`).
+- The menu's environment: the dashboard can't update across the rename. Once, by hand: in its
+  `pyproject.toml` change `mixxx-harness` to `cratekeeper` in the dependency, the override and
+  `[tool.uv.sources]` (URL and tag too), then `uv sync`; and change `-m mixxx_harness` to
+  `-m cratekeeper` in your menu entries. The folder and its `mixxx-harness-env` name can stay.
+- `actions.log` lines Cratekeeper writes itself start `cratekeeper:` instead of `harness:`.
+
 ## 0.7.1 (2026-11-29)
 
 - The Crate protection and Playlist protection tabs refresh by themselves after each launch

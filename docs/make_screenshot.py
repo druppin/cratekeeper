@@ -5,9 +5,9 @@ from pathlib import Path
 from unittest import mock
 from PySide6.QtWidgets import QApplication, QLabel
 from PySide6.QtGui import QPalette, QColor
-from mixxx_harness import dashboard, host, mods, update, db
-from mixxx_harness.mods import Owns
-from mixxx_harness.testing import make_db
+from cratekeeper import dashboard, host, mods, update, db
+from cratekeeper.mods import Owns
+from cratekeeper.testing import make_db
 
 a = QApplication([]); a.setStyle("Fusion"); p = QPalette()
 for role, c in [(QPalette.Window, "#202124"), (QPalette.WindowText, "#e8eaed"), (QPalette.Base, "#2a2b2e"),
@@ -19,8 +19,9 @@ a.setPalette(p)
 tmp = Path(tempfile.mkdtemp())
 make_db(tmp / "mixxxdb.sqlite", [("/music/a.mp3", 0)], "/music")
 env = tmp / "env"; env.mkdir()
-(env / "pyproject.toml").write_text('name = "mixxx-harness-env"\n"mixxx-harness @ git+https://github.com/druppin/mixxx-harness@v0.6.0"\n')
-(env / "pyproject.toml.previous").write_text('"mixxx-harness @ git+https://github.com/druppin/mixxx-harness@v0.5.0"\n')
+SRC = '[tool.uv.sources]\ncratekeeper = { git = "https://github.com/druppin/cratekeeper", tag = "%s" }\n'
+(env / "pyproject.toml").write_text('name = "cratekeeper-env"\n' + SRC % "v0.8.0")
+(env / "pyproject.toml.previous").write_text(SRC % "v0.7.1")
 cfg = host.Config(mixxx_db=tmp / "mixxxdb.sqlite", mixxx_cmd=["mixxx"], state_dir=tmp / "state", actions_log=tmp / "a.log")
 
 class M:
@@ -30,7 +31,7 @@ ms = [M("cue-guess", "0.2.0", Owns(crates=frozenset({"Cues: review"}), new_cues=
       M("example-live-crate", "1.0.0", Owns(crates=frozenset({f"Next {i}" for i in range(4)}), live=True))]
 def ep(name, version, summary):
     e = mock.Mock(dist=mock.Mock(version=version, metadata={"Summary": summary})); e.name = name; return e
-eps = [ep("cue-guess", "0.2.0", "A mixxx-harness mod that guesses where you'd put hot cues, from the ones you've already set"),
+eps = [ep("cue-guess", "0.2.0", "A cratekeeper mod that guesses where you'd put hot cues, from the ones you've already set"),
        ep("example-live-crate", "1.0.0", "Example: keeps a few crates up to date while Mixxx runs"),
        ep("example-tagger", "0.3.0", "Example: fills in genres from your folders")]
 real_status = dashboard.status

@@ -2,9 +2,9 @@
 
     uv run python scripts/try_update.py [ENV] [--library DB] [--keep]
 
-Copies ENV's pyproject.toml and uv.lock (default ~/.local/share/mixxx-harness-env) to a temp
+Copies ENV's pyproject.toml and uv.lock (default ~/.local/share/cratekeeper-env) to a temp
 folder, then, as the dashboard would: Check for updates, Install, Roll back. After each step it
-checks the harness version in the copy, that every mod still imports, and that `plan` (a dry
+checks the Cratekeeper version in the copy, that every mod still imports, and that `plan` (a dry
 run) works against a copy of DB (default: the dev library, never ~/.mixxx). ENV itself and the
 library are never written. Mixxx must be closed (the updater refuses otherwise).
 """
@@ -17,18 +17,18 @@ import sys
 import tempfile
 from pathlib import Path
 
-from mixxx_harness import host, update
+from cratekeeper import host, update
 
 # cratesync is imported but not planned: its plan may talk to your server.
 NOT_PLANNED = ["cratesync"]
 IMPORT_ALL = ("from importlib.metadata import entry_points, version\n"
-              "[ep.load() for ep in entry_points(group='mixxx_harness.mods')]\n"
-              "print(version('mixxx-harness'))")
+              "[ep.load() for ep in entry_points(group='cratekeeper.mods')]\n"
+              "print(version('cratekeeper'))")
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("env", nargs="?", default="~/.local/share/mixxx-harness-env")
+    ap.add_argument("env", nargs="?", default="~/.local/share/cratekeeper-env")
     ap.add_argument("--library", default="~/mixxx-dev/mixxxdb.sqlite")
     ap.add_argument("--keep", action="store_true", help="leave the temp folder for a look")
     a = ap.parse_args()
@@ -49,16 +49,16 @@ def main() -> int:
     failures = []
 
     def step(label: str, want: str | None) -> None:
-        # -I and cwd: run from the harness repo, Python would import the dev checkout instead.
+        # -I and cwd: run from the Cratekeeper repo, Python would import the dev checkout instead.
         run = lambda *args: subprocess.run([stage / ".venv/bin/python", "-I", *args], capture_output=True, text=True,
-                                           cwd=tmp, env={**os.environ, "MIXXX_HARNESS_CONFIG": str(config)})
-        imp, plan = run("-c", IMPORT_ALL), run("-m", "mixxx_harness", "plan")
+                                           cwd=tmp, env={**os.environ, "CRATEKEEPER_CONFIG": str(config)})
+        imp, plan = run("-c", IMPORT_ALL), run("-m", "cratekeeper", "plan")
         got = imp.stdout.strip().splitlines()[-1] if imp.returncode == 0 else None
-        print(f"\n== {label}: harness {got or '?'}")
+        print(f"\n== {label}: Cratekeeper {got or '?'}")
         print("\n".join(l for l in plan.stdout.splitlines() if not l.startswith("  ")) or "(plan printed nothing)")
         bad = [f"{label}: {why}" for why, ok in (
             (f"mods failed to import:\n{imp.stderr[-1500:]}", imp.returncode == 0),
-            (f"harness is {got}, wanted {want}", want is None or got == want.lstrip("v")),
+            (f"Cratekeeper is {got}, wanted {want}", want is None or got == want.lstrip("v")),
             (f"plan failed:\n{plan.stderr[-1500:]}", plan.returncode == 0),
             ("a mod was skipped (see above)", "skipped" not in plan.stdout)) if not ok]
         for b in bad:
@@ -79,7 +79,7 @@ def main() -> int:
             return 1 if failures else 0
         print("\nupdates: " + ", ".join(f"{p} {r['tag']}" for p, r in found.items()))
         update.install(cfg, stage, {p: r["tag"] for p, r in found.items()})
-        step("after install", found.get(update.HARNESS, {}).get("tag", before))
+        step("after install", found.get(update.PACKAGE, {}).get("tag", before))
         print(f"roll back offers: {update.can_roll_back(stage)}")
         update.rollback(cfg, stage)
         step("after roll back", before)

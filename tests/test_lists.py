@@ -5,8 +5,8 @@ from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
-from mixxx_harness import db, host, lists
-from mixxx_harness.testing import make_db
+from cratekeeper import db, host, lists
+from cratekeeper.testing import make_db
 
 
 class Library(unittest.TestCase):
@@ -61,7 +61,7 @@ class Lists(Library):
         self.assertIn("restore crate 'House' (id 11, 1 tracks)", host.restore_deleted(self.cfg, 0))
         self.assertEqual(lists.crate_tracks(db.connect(self.db), 11), [3])
         self.assertEqual(host.deleted(self.cfg), [])
-        self.assertIn("harness: restore crate 'House'", self.cfg.actions_log.read_text())
+        self.assertIn("cratekeeper: restore crate 'House'", self.cfg.actions_log.read_text())
 
     def test_restore_needs_mixxx_closed_and_let_go_forgets(self):
         self.sql("DELETE FROM crates WHERE id = 12")
@@ -91,8 +91,8 @@ class Lists(Library):
         self.assertEqual(s["playlists"]["20"]["tracks"], [[3, 1, "x"], [1, 2, "y"]])
         self.assertEqual(host.deleted(self.cfg), [])
         log = self.cfg.actions_log.read_text()
-        self.assertIn("harness: restore crate 'Gig' (id 10, 2 tracks)", log)
-        self.assertIn("harness: restore playlist 'Set' (id 20, 2 tracks)", log)
+        self.assertIn("cratekeeper: restore crate 'Gig' (id 10, 2 tracks)", log)
+        self.assertIn("cratekeeper: restore playlist 'Set' (id 20, 2 tracks)", log)
         self.assertTrue(any("restore" in b.name for b in self.cfg.backup_dir.iterdir()))  # backed up first
 
     def test_a_name_or_id_now_taken(self):
@@ -125,7 +125,7 @@ class Lists(Library):
     def test_a_damaged_settings_file_stops_and_says_so(self):
         (self.cfg.state_dir / "protection.json").write_text("{oops")
         self.sql("DELETE FROM crates WHERE id = 12")
-        with self.assertLogs("mixxx_harness", "ERROR"):
+        with self.assertLogs("cratekeeper", "ERROR"):
             host.guard_lists(self.cfg, "after")
         host.notify.assert_called()
 
@@ -158,7 +158,7 @@ class Hiding(Library):
         self.addCleanup(patcher.stop)
 
     def test_maintenance_shows_everything_performance_hides_again(self):
-        from mixxx_harness.mods import Owns
+        from cratekeeper.mods import Owns
 
         class Gig:
             name, version, owns = "gig", "0", Owns()
@@ -246,8 +246,8 @@ class Hiding(Library):
         self.assertEqual(host.hidden(self.cfg)["parked"][10]["tracks"], [1, 2])
 
     def test_mods_edit_hidden_crates_but_never_add_hidden_tracks_elsewhere(self):
-        from mixxx_harness import mods
-        from mixxx_harness.mods import Change, Owns
+        from cratekeeper import mods
+        from cratekeeper.mods import Change, Owns
 
         class Catchall:  # like cratesync: every crate no other mod names
             name, version, owns = "cs", "0", Owns(other_crates=True)
@@ -275,8 +275,8 @@ class Hiding(Library):
             self.assertEqual((sorted(db.crate_members(con, "Next")), sorted(db.crate_members(con, "House"))), ([3], [3]))
 
     def test_live_writes_leave_hidden_tracks_out_at_once(self):
-        from mixxx_harness import live
-        from mixxx_harness.mods import Owns
+        from cratekeeper import live
+        from cratekeeper.mods import Owns
 
         class LiveMod:
             name, version, owns = "suggest-next", "0", Owns(crates=frozenset({"House"}), live=True)

@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from mixxx_harness import db
-from mixxx_harness.testing import make_db
+from cratekeeper import db
+from cratekeeper.testing import make_db
 
 
 class Base(unittest.TestCase):
@@ -103,7 +103,7 @@ class MixxxRunningWindows(unittest.TestCase):
 
     def test_tasklist(self):
         self.assertTrue(self.check('"System","4","Services","0","148 K"\n"Mixxx.exe","9","Console","1","1 K"\n'))
-        self.assertFalse(self.check('"mixxx-harness.exe","9","Console","1","1 K"\n'))
+        self.assertFalse(self.check('"cratekeeper.exe","9","Console","1","1 K"\n'))
         self.assertFalse(self.check('INFO: No tasks are running which match the specified criteria.\n'))
 
 

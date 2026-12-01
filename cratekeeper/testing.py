@@ -5,7 +5,7 @@ import sqlite3
 from importlib.resources import files
 from pathlib import Path
 
-SCHEMA = files("mixxx_harness") / "schema_39.sql"
+SCHEMA = files("cratekeeper") / "schema_39.sql"
 
 
 def make_db(path: str | Path, tracks: list[tuple[str, int]], root: str) -> None:
@@ -31,7 +31,7 @@ def session(path: str | Path, mod, when: str = "before", dry_run: bool = False,
             others: set[str] = frozenset(), actions_log: str | Path | None = None):
     """A real mods.Session on a test database, for testing a session mod's code piece by piece.
     `others`: crate names other mods claim. The Mixxx-running check is the caller's to mock."""
-    from mixxx_harness import db, mods
+    from cratekeeper import db, mods
     con = db.connect(path, write=True)
     try:
         yield mods.Session(con, mod, set(others), when, dry_run, Path(path),

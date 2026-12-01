@@ -7,9 +7,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from mixxx_harness import db, host, live, mods
-from mixxx_harness.mods import Owns
-from mixxx_harness.testing import make_db
+from cratekeeper import db, host, live, mods
+from cratekeeper.mods import Owns
+from cratekeeper.testing import make_db
 
 SUGGEST = Owns(crates=frozenset({"Suggested next"}), live=True)
 
@@ -71,7 +71,7 @@ class Live(unittest.TestCase):
         w = live.LiveWriter(self.db, LiveMod(), set, lambda: guarded)
         self.assertTrue(w.set_crate("Suggested next", [2]))
         guarded[self.crate] = "keep"  # raised on the dashboard while Mixxx runs
-        with self.assertLogs("mixxx_harness.live", "WARNING") as logs:
+        with self.assertLogs("cratekeeper.live", "WARNING") as logs:
             self.assertTrue(w.set_crate("Suggested next", [3]))
             self.assertTrue(w.set_crate("Suggested next", [4]))
         self.assertEqual(len(logs.output), 1)  # said once, not at every update

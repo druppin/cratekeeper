@@ -1,13 +1,13 @@
 """The mod interface.
 
-A mod is an object published by a pip package as an entry point in the "mixxx_harness.mods"
+A mod is an object published by a pip package as an entry point in the "cratekeeper.mods"
 group:
 
-    [project.entry-points."mixxx_harness.mods"]
+    [project.entry-points."cratekeeper.mods"]
     suggest-next = "mixxx_suggest_next:mod"
 
 It has `name`, `version`, `owns` (an Owns), and one of:
-- `plan(con) -> [Change]`: given a read-only connection, say what should change. The harness
+- `plan(con) -> [Change]`: given a read-only connection, say what should change. Cratekeeper
   checks every change against what the mod owns, then applies them in one transaction.
 - `session(ctx)`: for work that has to happen in a sequence (write, then tell a server; read
   what was just written). ctx is a Session: the mod reads through ctx.con and writes only
@@ -17,7 +17,7 @@ It has `name`, `version`, `owns` (an Owns), and one of:
 Optional: `performance_hide(con) -> (crate names, playlist names)`: what to keep out of Mixxx
 in performance mode (host.park_hidden); maintenance mode shows everything.
 
-Before any write, a backup. Removals go to actions.log, and so does every crate the harness
+Before any write, a backup. Removals go to actions.log, and so does every crate Cratekeeper
 creates, with the mod and the crate's id: that line is what later lets the mod delete it. Two mods may not claim the same
 thing ("one writer per thing"): both are skipped with a warning, and every other mod still
 runs. So is a mod that strays outside its claim or fails.
@@ -32,11 +32,12 @@ from dataclasses import dataclass
 from importlib.metadata import entry_points
 from pathlib import Path
 
-from mixxx_harness import db
-from mixxx_harness.lists import at_least
+from cratekeeper import db
+from cratekeeper.lists import at_least
 
-log = logging.getLogger("mixxx_harness.mods")
-GROUP = "mixxx_harness.mods"
+log = logging.getLogger("cratekeeper.mods")
+GROUP = "cratekeeper.mods"
+OLD_GROUP = "mixxx_harness.mods"  # shortcut: still read for mods published before the rename; drop with mixxx_harness/
 KINDS = {"add_to_crate", "remove_from_crate", "update_metadata", "remove_track", "delete_crate"}
 CRATE_KINDS = {"add_to_crate", "remove_from_crate", "delete_crate"}
 DESTRUCTIVE = {"remove_from_crate", "remove_track", "delete_crate"}
@@ -78,10 +79,11 @@ class Hidden:
 def load(disabled=()) -> tuple[list, list[str]]:
     """Every installed mod that may run, and a warning for each one skipped. `disabled` holds
     entry-point names the user switched off: those aren't even imported."""
-    found, warnings = [], []
-    for ep in entry_points(group=GROUP):
-        if ep.name in disabled:
+    found, warnings, seen = [], [], set()
+    for ep in [*entry_points(group=GROUP), *entry_points(group=OLD_GROUP)]:
+        if ep.name in disabled or ep.name in seen:  # a mod in both groups loads once
             continue
+        seen.add(ep.name)
         try:
             found.append(ep.load())
         except Exception as e:  # one broken install mustn't stop the others
@@ -181,7 +183,7 @@ def log_action(actions_log, name: str, line: str) -> None:
 
 
 # --- who made which crate: actions.log is the record --------------------------
-# "<time> <mod>: create crate '<name>' (id <n>)", "adopt crate ..." (made before the harness logged
+# "<time> <mod>: create crate '<name>' (id <n>)", "adopt crate ..." (made before Cratekeeper logged
 # this), "delete crate '<name>' (id <n>, <k> tracks)[: why]". The id matters: crates.id is
 # AUTOINCREMENT, never reused, so a crate you make with the same name later is never the mod's.
 _RECORD = re.compile(r"""^\S+ (?P<mod>.+?): (?P<op>create|adopt|delete) crate (?P<crate>'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*") """
@@ -194,7 +196,7 @@ def created_line(crate: str, cid: int) -> str:
 
 def crate_records(actions_log) -> dict[str, tuple[str, int]]:
     """{crate name: (mod, crate id)} for each crate actions.log says a mod created or adopted, and
-    that hasn't been deleted through the harness since."""
+    that hasn't been deleted through Cratekeeper since."""
     try:
         lines = Path(actions_log).read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
@@ -214,7 +216,7 @@ def crate_records(actions_log) -> dict[str, tuple[str, int]]:
 
 
 def _adopt(con, mods, records: dict, actions_log=None) -> dict:
-    """Crates made before creation was logged (harness v0.6.0 and older): each existing crate a mod
+    """Crates made before creation was logged (Cratekeeper v0.6.0 and older): each existing crate a mod
     claims by exact name, with no record at all, becomes that mod's. Exact claims only: the mod
     could already empty such a crate. Adds them to `records` and returns them; logged unless
     actions_log is None (a dry run)."""
@@ -252,20 +254,20 @@ class Session:
         self._prefixed, self._adopted = tuple(prefixed_by_others), adopted or {}  # adopted: a dry run's, unlogged
         self._protected = protected or {}  # {crate id: (name, level)} of the crates you protected
         self._hidden = hidden or Hidden()
-        self._harness = False
+        self._core = False
         self._in_write = False
         con.set_authorizer(self._authorize)
 
     def _authorize(self, action, *_):
-        return sqlite3.SQLITE_OK if self._harness or action in _READ_ACTIONS else sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK if self._core or action in _READ_ACTIONS else sqlite3.SQLITE_DENY
 
     @contextmanager
-    def _as_harness(self):
-        self._harness = True
+    def _as_core(self):
+        self._core = True
         try:
             yield
         finally:
-            self._harness = False
+            self._core = False
 
     @contextmanager
     def write(self):
@@ -274,7 +276,7 @@ class Session:
             raise Refused("ctx.write() is already open")
         if db.mixxx_running():
             raise db.MixxxRunning("Mixxx is running; close it before changing its database")
-        with self._as_harness():
+        with self._as_core():
             self.con.execute("BEGIN IMMEDIATE")
         self._in_write = True
         pending: list[str] = []
@@ -282,12 +284,12 @@ class Session:
         try:
             yield self
         except BaseException:
-            with self._as_harness():
+            with self._as_core():
                 self.con.execute("ROLLBACK")
             raise
         finally:
             self._in_write = False
-        with self._as_harness():
+        with self._as_core():
             self.con.execute("ROLLBACK" if self.dry_run else "COMMIT")
         if not self.dry_run:
             for line in pending:
@@ -298,7 +300,7 @@ class Session:
             raise Refused(f"{what}: writes go inside `with ctx.write():`")
         if not allowed:
             raise Refused(f"{what}: not something {self._mod.name} owns")
-        with self._as_harness():
+        with self._as_core():
             result = fn(self.con, *args)
         self.done.append(what)
         if destructive:

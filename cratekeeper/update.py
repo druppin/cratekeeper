@@ -1,5 +1,5 @@
-"""Updating the harness the menu runs, and the mods in it: a uv project named "mixxx-harness-env"
-whose pyproject.toml pins the harness, and any mod installed from GitHub, to a release tag
+"""Updating the Cratekeeper the menu runs, and the mods in it: a uv project named "cratekeeper-env"
+whose pyproject.toml pins Cratekeeper, and any mod installed from GitHub, to a release tag
 (`name = { git = "https://github.com/owner/repo", tag = "v1.2.0" }` in [tool.uv.sources]).
 Mods installed from a local path aren't checked: they run whatever is checked out there.
 
@@ -17,9 +17,9 @@ import tomllib
 import urllib.request
 from pathlib import Path
 
-from mixxx_harness import db, host
+from cratekeeper import db, host
 
-HARNESS = "mixxx-harness"
+PACKAGE = "cratekeeper"
 FILES = ("pyproject.toml", "uv.lock")
 VERSION = r"v\d+(?:\.\d+)*"
 
@@ -29,15 +29,15 @@ class Busy(RuntimeError):
 
 
 def env_dir() -> Path | None:
-    """The menu's harness environment, if that's what this Python runs from; else None (a dev checkout).
-    $MIXXX_HARNESS_ENV names another one instead: a dev dashboard testing updates on a staging copy."""
-    project = Path(os.path.expanduser(os.environ["MIXXX_HARNESS_ENV"])) if os.environ.get("MIXXX_HARNESS_ENV") \
-        else Path(sys.prefix).parent
+    """The menu's Cratekeeper environment, if that's what this Python runs from; else None (a dev checkout).
+    $CRATEKEEPER_ENV names another one instead: a dev dashboard testing updates on a staging copy."""
+    named = os.environ.get("CRATEKEEPER_ENV") or os.environ.get("MIXXX_HARNESS_ENV")  # the old name too
+    project = Path(os.path.expanduser(named)) if named else Path(sys.prefix).parent
     try:
         text = (project / "pyproject.toml").read_text()
     except OSError:
         return None
-    return project if re.search(r'^name = "mixxx-harness-env"', text, re.M) else None
+    return project if re.search(r'^name = "(cratekeeper|mixxx-harness)-env"', text, re.M) else None
 
 
 def _tag_re(package: str) -> re.Pattern:
@@ -52,7 +52,7 @@ def _tag(text: str, package: str) -> str | None:
 
 
 def pinned(env: Path) -> dict[str, str]:
-    """Each package the environment pins to a GitHub tag, {name: "owner/repo"}, the harness first."""
+    """Each package the environment pins to a GitHub tag, {name: "owner/repo"}, Cratekeeper first."""
     sources = tomllib.loads((env / "pyproject.toml").read_text()).get("tool", {}).get("uv", {}).get("sources", {})
     out = {}
     for name, s in sources.items():
@@ -60,10 +60,10 @@ def pinned(env: Path) -> dict[str, str]:
             if isinstance(s, dict) and "tag" in s else None
         if m:
             out[name] = m.group(1)
-    return dict(sorted(out.items(), key=lambda kv: kv[0] != HARNESS))
+    return dict(sorted(out.items(), key=lambda kv: kv[0] != PACKAGE))
 
 
-def current_tag(env: Path, package: str = HARNESS) -> str | None:
+def current_tag(env: Path, package: str = PACKAGE) -> str | None:
     return _tag((env / "pyproject.toml").read_text(), package)
 
 
@@ -71,10 +71,10 @@ def newer(tag: str, than: str) -> bool:
     return tuple(map(int, tag[1:].split("."))) > tuple(map(int, than[1:].split(".")))
 
 
-def latest(repo: str = "druppin/mixxx-harness") -> dict:
+def latest(repo: str = "druppin/cratekeeper") -> dict:
     """A repo's newest GitHub release: {"tag", "name", "notes" (Markdown), "url"}. Raises on no network."""
     req = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases/latest",
-                                 headers={"Accept": "application/vnd.github+json", "User-Agent": "mixxx-harness"})
+                                 headers={"Accept": "application/vnd.github+json", "User-Agent": "cratekeeper"})
     with urllib.request.urlopen(req, timeout=15) as r:
         rel = json.load(r)
     return {"tag": rel["tag_name"], "name": rel.get("name") or rel["tag_name"],
@@ -130,7 +130,7 @@ def install(cfg, env: Path, tags: dict[str, str]) -> str:
 
 
 def can_roll_back(env: Path) -> str | None:
-    """What rollback() would go back to, like "mixxx-harness v0.5.0, cue-guess v0.1.0", or None."""
+    """What rollback() would go back to, like "cratekeeper v0.5.0, cue-guess v0.1.0", or None."""
     prev = env / "pyproject.toml.previous"
     if not prev.exists():
         return None

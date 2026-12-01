@@ -1,14 +1,14 @@
 """The host: start Mixxx through this, and every
 installed mod's changes are applied before Mixxx opens and again after it closes.
 
-    python -m mixxx_harness launch      # back up, apply, start Mixxx, apply again on close
-    python -m mixxx_harness plan        # dry run: print what each mod would change
-    python -m mixxx_harness dashboard   # a window with one page per mod (needs PySide6)
+    python -m cratekeeper launch      # back up, apply, start Mixxx, apply again on close
+    python -m cratekeeper plan        # dry run: print what each mod would change
+    python -m cratekeeper dashboard   # a window with one page per mod (needs PySide6)
 
-Config: ~/.config/mixxx-harness/config.toml (or $MIXXX_HARNESS_CONFIG); every key optional:
+Config: ~/.config/cratekeeper/config.toml (or $CRATEKEEPER_CONFIG); every key optional:
     mixxx_db = "~/.mixxx/mixxxdb.sqlite"   # Linux; on Windows set it (location not verified yet)
     mixxx_cmd = "mixxx"                  # e.g. "mixxx --settings-path ~/mixxx-test"
-    state_dir = "~/.local/state/mixxx-harness"   # backups/, host.log (Windows: ~/AppData/Local/mixxx-harness)
+    state_dir = "~/.local/state/cratekeeper"   # backups/, host.log (Windows: ~/AppData/Local/cratekeeper)
     actions_log = "<state_dir>/actions.log"
     backups_kept = 20
     live_mods = []                       # mods allowed to write their own crates while Mixxx runs
@@ -31,10 +31,10 @@ from pathlib import Path
 
 from contextlib import closing
 
-from mixxx_harness import db, lists, live, mods
+from cratekeeper import db, lists, live, mods
 
-log = logging.getLogger("mixxx_harness")
-DEFAULT_CONFIG = "~/.config/mixxx-harness/config.toml"
+log = logging.getLogger("cratekeeper")
+DEFAULT_CONFIG = "~/.config/cratekeeper/config.toml"
 
 
 @dataclass
@@ -51,14 +51,21 @@ class Config:
         return self.state_dir / "backups"
 
 
+def _or_old(new: str) -> str:
+    """The pre-rename mixxx-harness path instead, if only that one exists: nothing is moved or lost."""
+    old = new.replace("cratekeeper", "mixxx-harness")
+    return old if not Path(os.path.expanduser(new)).exists() and Path(os.path.expanduser(old)).exists() else new
+
+
 def load_config(path: str | None = None) -> Config:
-    path = Path(os.path.expanduser(path or os.environ.get("MIXXX_HARNESS_CONFIG", DEFAULT_CONFIG)))
+    path = Path(os.path.expanduser(path or os.environ.get("CRATEKEEPER_CONFIG")
+                                   or os.environ.get("MIXXX_HARNESS_CONFIG") or _or_old(DEFAULT_CONFIG)))
     raw = tomllib.loads(path.read_text()) if path.is_file() else {}
     unknown = set(raw) - {"mixxx_db", "mixxx_cmd", "state_dir", "actions_log", "backups_kept", "live_mods"}
     if unknown:
         raise ValueError(f"{path}: unknown keys {sorted(unknown)}")
-    default_state = "~/AppData/Local/mixxx-harness" if os.name == "nt" else "~/.local/state/mixxx-harness"
-    state = Path(os.path.expanduser(raw.get("state_dir", default_state)))
+    default_state = "~/AppData/Local/cratekeeper" if os.name == "nt" else "~/.local/state/cratekeeper"
+    state = Path(os.path.expanduser(raw.get("state_dir", _or_old(default_state))))
     return Config(
         mixxx_db=Path(os.path.expanduser(raw.get("mixxx_db", "~/.mixxx/mixxxdb.sqlite"))),
         mixxx_cmd=[os.path.expanduser(a) for a in shlex.split(raw.get("mixxx_cmd", "mixxx"))],
@@ -147,12 +154,12 @@ def guard_lists(cfg: Config, when: str) -> None:
             db.backup_kept(cfg.mixxx_db, cfg.backup_dir, f"{when}-restore", cfg.backups_kept)
             lines = _restore(cfg, auto, pins, prot)
             for line in lines:
-                mods.log_action(cfg.actions_log, "harness", line)
+                mods.log_action(cfg.actions_log, "cratekeeper", line)
                 log.info("%s Mixxx: %s", when, line)
-            notify(f"Put back {len(lines)} protected crate(s) or playlist(s); see the harness log.")
+            notify(f"Put back {len(lines)} protected crate(s) or playlist(s); see the Cratekeeper log.")
     except Exception:
         log.exception("%s Mixxx: checking crates and playlists failed", when)
-        notify("Checking protected crates and playlists failed; see the harness log.")
+        notify("Checking protected crates and playlists failed; see the Cratekeeper log.")
 
 
 def _pin_differs(con, kind: str, i: int, tracks: list) -> bool:
@@ -321,7 +328,7 @@ def unpark_hidden(cfg: Config, when: str) -> None:
                 set_protection(cfg, kind, new, e["level"], e.get("tracks"), e.get("date_created"))
     except Exception:
         log.exception("%s Mixxx: putting hidden crates back for the mods failed", when)
-        notify("Putting hidden crates back failed; see the harness log.")
+        notify("Putting hidden crates back failed; see the Cratekeeper log.")
 
 
 def park_hidden(cfg: Config, when: str) -> None:
@@ -358,11 +365,11 @@ def park_hidden(cfg: Config, when: str) -> None:
             h["visiting"], h["playlists_visiting"] = set(), set()
             _save_hidden(cfg, h)
         for line in lines:
-            mods.log_action(cfg.actions_log, "harness", line)
+            mods.log_action(cfg.actions_log, "cratekeeper", line)
             log.info("%s Mixxx: %s", when, line)
     except Exception:
         log.exception("%s Mixxx: hiding crates failed", when)
-        notify("Hiding crates failed; see the harness log.")
+        notify("Hiding crates failed; see the Cratekeeper log.")
 
 
 def take_snapshot(cfg: Config) -> None:
@@ -389,7 +396,7 @@ def restore_deleted(cfg: Config, index: int) -> str:
     with closing(db.connect(cfg.mixxx_db, write=True)) as con, db.write(con):
         new, name, n = (lists.restore_crate if e["kind"] == "crate" else lists.restore_playlist)(con, e["id"], e["data"])
     line = f"restore {e['kind']} {name!r} (id {new}{'' if new == e['id'] else ', was ' + str(e['id'])}, {n} tracks)"
-    mods.log_action(cfg.actions_log, "harness", line)
+    mods.log_action(cfg.actions_log, "cratekeeper", line)
     let_go(cfg, index)
     return line
 
@@ -405,7 +412,7 @@ def notify(message: str) -> None:
     if os.name == "nt":
         return  # shortcut: no notifications on Windows; the log still has it. Add a toast if it's ever launched from there.
     try:
-        subprocess.run(["notify-send", "-a", "mixxx-harness", "Mixxx", message], timeout=5)
+        subprocess.run(["notify-send", "-a", "cratekeeper", "Mixxx", message], timeout=5)
     except (OSError, subprocess.SubprocessError):
         pass  # no notification daemon: the log still has it
 
@@ -418,12 +425,12 @@ def apply_mods(cfg: Config, when: str) -> None:  # when: "before" or "after" Mix
                                  when=when, keep=cfg.backups_kept, protected=protected(cfg), hidden=mod_hidden(cfg))
     except Exception:
         log.exception("%s Mixxx: applying mods failed", when)
-        notify("Mod changes failed; see the harness log.")
+        notify("Mod changes failed; see the Cratekeeper log.")
         return
     for w in warnings + more:
         log.warning("%s Mixxx: %s", when, w)
     if warnings or more:
-        notify(f"{len(warnings + more)} mod(s) skipped; see the harness log.")
+        notify(f"{len(warnings + more)} mod(s) skipped; see the Cratekeeper log.")
     for name, changes in planned.items():
         log.info("%s Mixxx: %s made %d change(s)", when, name, len(changes))
 
@@ -489,7 +496,7 @@ def _launch(cfg: Config) -> int:
     logging.getLogger().addHandler(progress)
     try:
         progress.step(1, "Applying mod changes before Mixxx opens")
-        guard_lists(cfg, "before")  # deletions since the last snapshot: Mixxx run without the harness
+        guard_lists(cfg, "before")  # deletions since the last snapshot: Mixxx run without Cratekeeper
         unpark_hidden(cfg, "before")  # mods see hidden crates; Mixxx doesn't
         apply_mods(cfg, "before")  # backs up first whenever a mod may write
         park_hidden(cfg, "before")

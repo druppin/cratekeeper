@@ -1,13 +1,13 @@
-# mixxx-harness
+# cratekeeper
 
 A small core that owns all access to [Mixxx](https://mixxx.org)'s `mixxxdb.sqlite` and decides
 when writes happen. Everything else plugs in as a mod: a pip package that declares what it owns
-(crates, fields, cues) and plans or makes its changes through the harness, which refuses
-anything outside that. Modules: `mixxx_harness.db` (the only way into the database),
-`mixxx_harness.mods` (the mod interface), `mixxx_harness.host` (launch, plan, dashboard) and
-`mixxx_harness.testing` (throwaway test databases).
+(crates, fields, cues) and plans or makes its changes through Cratekeeper, which refuses
+anything outside that. Modules: `cratekeeper.db` (the only way into the database),
+`cratekeeper.mods` (the mod interface), `cratekeeper.host` (launch, plan, dashboard) and
+`cratekeeper.testing` (throwaway test databases).
 
-![The dashboard's Harness tab: a "Mixxx is closed — safe to launch" status line, one row per mod with its switch, version, description, what it claims and its state (on, live, off), and the harness version with Check for updates](docs/dashboard.png)
+![The dashboard's Cratekeeper tab: a "Mixxx is closed — safe to launch" status line, one row per mod with its switch, version, description, what it claims and its state (on, live, off), and Cratekeeper version with Check for updates](docs/dashboard.png)
 
 **Status: 0.7.1, pre-1.0.** The mod interface may still change. If something gets in the
 way of the mod you're writing, open an issue; changes that would help other mods too get
@@ -26,12 +26,12 @@ uses. Any other version can be read but never written (see "What the core promis
 
 ## Install
 
-**Using mods with Mixxx?** Follow [`docs/SETUP.md`](docs/SETUP.md): it sets up the harness,
+**Using mods with Mixxx?** Follow [`docs/SETUP.md`](docs/SETUP.md): it sets up Cratekeeper,
 menu entries, mods and one-button updates. What follows is the plain install, for mod authors
 and scripts.
 
 ```
-pip install "mixxx-harness[gui] @ git+https://github.com/druppin/mixxx-harness@v0.7.1"
+pip install "cratekeeper[gui] @ git+https://github.com/druppin/cratekeeper@v0.7.1"
 ```
 
 Drop `[gui]` if you don't need the dashboard (it pulls in PySide6). Mods pin a tag the same
@@ -45,38 +45,38 @@ as `CLAUDE.md`).
 ## Running it
 
 ```
-python -m mixxx_harness launch      # back up, apply mods, start Mixxx, apply again on close
-python -m mixxx_harness plan        # dry run: print what each mod would change
-python -m mixxx_harness dashboard   # one tab per mod page (needs the gui extra: PySide6)
+python -m cratekeeper launch      # back up, apply mods, start Mixxx, apply again on close
+python -m cratekeeper plan        # dry run: print what each mod would change
+python -m cratekeeper dashboard   # one tab per mod page (needs the gui extra: PySide6)
 ```
 
 Launching is locked: while one launch runs (mods before, Mixxx, mods after), a second one
 is refused with a notification saying what the first is doing, so a double click can't put
-two Mixxx instances on one library. The dashboard's Harness tab shows a running launch's
+two Mixxx instances on one library. The dashboard's Cratekeeper tab shows a running launch's
 step, a busy bar and its latest log line. Mixxx doesn't report when its window is up, so
 "Opening Mixxx" counts as done after 60 s.
 
-Menu entries (Linux): `desktop/mixxx-harness-dashboard.svg` is the dashboard's icon. Copy it
-somewhere stable and give a `mixxx-harness-dashboard.desktop` entry its full path
-(`Icon=/home/you/.local/share/icons/hicolor/scalable/apps/mixxx-harness-dashboard.svg`) and an
-`Exec` of `python -m mixxx_harness dashboard`. A bare `Icon=mixxx-harness-dashboard` shows Mixxx's
+Menu entries (Linux): `desktop/cratekeeper-dashboard.svg` is the dashboard's icon. Copy it
+somewhere stable and give a `cratekeeper-dashboard.desktop` entry its full path
+(`Icon=/home/you/.local/share/icons/hicolor/scalable/apps/cratekeeper-dashboard.svg`) and an
+`Exec` of `python -m cratekeeper dashboard`. A bare `Icon=cratekeeper-dashboard` shows Mixxx's
 icon until you log in again if the icon folder is new: KDE scans icon folders only at login, and
 a name it can't find falls back by dropping its last `-part`, to `mixxx`.
 
-Config is optional: `~/.config/mixxx-harness/config.toml` (or `$MIXXX_HARNESS_CONFIG`), with
+Config is optional: `~/.config/cratekeeper/config.toml` (or `$CRATEKEEPER_CONFIG`), with
 `mixxx_db`, `mixxx_cmd`, `state_dir`, `actions_log`, `backups_kept`, `live_mods` (off: `[]`); defaults are in
-`mixxx_harness/host.py`. If a mod fails, Mixxx still starts, and the problem goes to the log
+`cratekeeper/host.py`. If a mod fails, Mixxx still starts, and the problem goes to the log
 (`<state_dir>/host.log`) and a desktop notification. To switch a mod off, untick it on the
-dashboard's Harness tab (saved in `<state_dir>/disabled_mods.json`); it isn't even imported
+dashboard's Cratekeeper tab (saved in `<state_dir>/disabled_mods.json`); it isn't even imported
 from the next launch on. A mod that fails to import is skipped with a warning; the others run.
 A live mod you untick stops at its next update, while Mixxx runs. The "Crate protection"
 and "Playlist protection" tabs (built in, not mods) set protection levels and list deleted ones to restore; see promise 8. If a mod hangs before Mixxx
 opens, the dashboard's "Cancel launch" button stops that launch (an unfinished write rolls back);
 untick the mod and open Mixxx again.
 
-Updates: if the menu runs the harness from its own uv project (a `pyproject.toml` named
-`mixxx-harness-env` that pins the harness's release tag), the dashboard's "Check for updates"
-checks GitHub's latest release of the harness and of every mod pinned the same way
+Updates: if the menu runs Cratekeeper from its own uv project (a `pyproject.toml` named
+`cratekeeper-env` that pins Cratekeeper's release tag), the dashboard's "Check for updates"
+checks GitHub's latest release of Cratekeeper and of every mod pinned the same way
 (`my-mod = { git = "https://github.com/owner/my-mod", tag = "v0.1.0" }` under
 `[tool.uv.sources]`), shows their notes, and installs them all at once (swaps the tags, runs
 `uv sync`). Mods installed from a local path aren't checked; they run what's checked out. It
@@ -90,8 +90,8 @@ Nothing goes in the core that isn't one of these.
 
 1. **Writes happen only while Mixxx is closed.** A write is refused if a `mixxx` process
    exists, checked when connecting and again right before each transaction. Done:
-   `mixxx_harness.db` (`connect(write=True)`, `write()`). **One exception, live writes**
-   (`mixxx_harness/live.py`, 2026-11-13): a mod that asks (`Owns(live=True)`) and that you
+   `cratekeeper.db` (`connect(write=True)`, `write()`). **One exception, live writes**
+   (`cratekeeper/live.py`, 2026-11-13): a mod that asks (`Owns(live=True)`) and that you
    allow in the config (`live_mods`) may set which tracks are in crates it names, while Mixxx
    runs. Nothing else. Each update is one short transaction; if Mixxx holds a lock it's skipped,
    never waited on. Live updates are logged to `host.log`, not `actions.log` (they'd flood it).
@@ -104,7 +104,7 @@ Nothing goes in the core that isn't one of these.
 4. **Every change has a dry-run** that shows what would change and writes nothing.
    Done for mods: `mods.run(..., dry_run=True)` and `mods.describe()`.
 5. **Destructive actions are logged to `actions.log`.** Done for mods: removals are logged by
-   `mods.run()`, and so is every crate the harness creates, with the mod and the crate's id
+   `mods.run()`, and so is every crate Cratekeeper creates, with the mod and the crate's id
    (`suggest-next: create crate '~Suggested next' (id 57)`). That line is the record
    `delete_crate` checks.
 6. **Queued changes are applied when Mixxx closes.** Done: `host.launch()` applies every
@@ -115,8 +115,8 @@ Nothing goes in the core that isn't one of these.
    involved, with a warning; the rest run), `mods.check()`.
 8. **Crates and playlists you protect stay.** On the dashboard's "Crate protection" and
    "Playlist protection" tabs each one gets a level, each including the ones before it:
-   - **restore**: if it's deleted (in Mixxx, or outside the harness), it's put back with its tracks
-     before Mixxx next opens, or right after it closes. Logged as `harness: restore crate ...`.
+   - **restore**: if it's deleted (in Mixxx, or outside Cratekeeper), it's put back with its tracks
+     before Mixxx next opens, or right after it closes. Logged as `cratekeeper: restore crate ...`.
    - **stay** (crates): no mod may delete it; tracks can still be added and removed, by you
      and by mods.
    - **keep**: no mod may remove tracks from it, delete it or rewrite it live; adding is fine.
@@ -132,17 +132,17 @@ Nothing goes in the core that isn't one of these.
 
    **Hide** (crates): hides a crate from Mixxx until you show it again, and keeps its tracks
    out of every mod's crates. Mixxx 2.5.6 ignores `crates.show` (see Verified facts), so the
-   harness parks the crate: out of the library, with its tracks, into
+   Cratekeeper parks the crate: out of the library, with its tracks, into
    `<state_dir>/hidden.json`, whenever Mixxx could see it. During each pass (Mixxx closed) it
    puts hidden crates back with the same id, so mods see and edit them as usual (cratesync keeps
    syncing them), then parks them again before Mixxx opens. That costs about 0.01 s and one
    backup per pass; with `backups_kept` at 20, raise it if you want as many launches of
-   history while something is hidden. Logged once, as `harness: hide crate ...` and `show
+   history while something is hidden. Logged once, as `cratekeeper: hide crate ...` and `show
    crate ... again`, not on every pass. An addition of a hidden crate's track to any other
    crate is left out: in a plan, in a session (the call does nothing), and in a live write,
    which applies from the moment you click Hide, so Suggested next drops them mid-gig.
 
-   **Modes** (Harness tab): in **performance** mode (the default) the crates you hid are out of
+   **Modes** (Cratekeeper tab): in **performance** mode (the default) the crates you hid are out of
    Mixxx, and so are the crates and playlists mods ask to hide (`performance_hide()`, see
    "Writing a mod"), parked the same way; playlists by `date_created` too, and protection
    follows one whose id Mixxx gave away meanwhile. **Maintenance** mode shows everything, and
@@ -158,7 +158,7 @@ Nothing goes in the core that isn't one of these.
    playlist also by its `date_created`, since Mixxx reuses playlist ids. A restored crate keeps
    its id; a playlist does if the id is free; a name now taken gets " (restored)". A backup is
    taken before anything is put back. A damaged settings file stops the pass and notifies you,
-   rather than run unprotected. Done: `mixxx_harness/lists.py`, `host.guard_lists()`,
+   rather than run unprotected. Done: `cratekeeper/lists.py`, `host.guard_lists()`,
    `mods.check()`, `mods.Session`, `live.LiveWriter`.
 
 Also: every write is one transaction (all or nothing), and tests
@@ -166,21 +166,21 @@ use a fixture copy, never the real `mixxxdb.sqlite`.
 
 ## Writing a mod
 
-**License for mods:** the harness is GPL-2.0-or-later, and a mod imports it, so a mod you
+**License for mods:** Cratekeeper is GPL-2.0-or-later, and a mod imports it, so a mod you
 share should use a GPL-compatible license (GPL, LGPL, MIT, BSD, Apache-2.0 with GPL-3.0+).
 Closed-source mods can't be distributed.
 
 A mod is a pip package that publishes one object through an entry point:
 
 ```toml
-[project.entry-points."mixxx_harness.mods"]
+[project.entry-points."cratekeeper.mods"]
 suggest-next = "mixxx_suggest_next:mod"
 ```
 
-The object has `name`, `version`, `owns` and `plan(con)` (`mixxx_harness/mods.py`):
+The object has `name`, `version`, `owns` and `plan(con)` (`cratekeeper/mods.py`):
 
 ```python
-from mixxx_harness.mods import Change, Owns
+from cratekeeper.mods import Change, Owns
 
 class SuggestNext:
     name, version = "suggest-next", "0.1.0"
@@ -194,7 +194,7 @@ mod = SuggestNext()
 
 `mods.run(db_path, mods.load()[0], backup_dir, actions_log, dry_run=True)` plans every mod and
 returns the changes (and warnings) without writing; `dry_run=False` applies them. Before anything is written,
-the harness skips, with a warning, any mods that claim the same crate, field or track hiding,
+Cratekeeper skips, with a warning, any mods that claim the same crate, field or track hiding,
 any mod with a change outside its claim, and any mod whose `plan()` fails. The rest run. Then it takes a backup, applies each mod in one
 transaction, and logs removals to `actions.log`. Change kinds: `add_to_crate`,
 `remove_from_crate`, `update_metadata`, `remove_track`, `delete_crate`.
@@ -211,7 +211,7 @@ transaction after the backup, logged as a removal. Only while Mixxx is closed: l
 can't. It's refused unless the mod claims the crate *and* `actions.log` shows this mod created
 that very crate (same name, same id). A crate you make by hand, even one with the same name as
 a mod's old one, is never the mod's: `crates.id` is AUTOINCREMENT, so ids are never reused.
-Crates made before harness v0.7.0 have no creation line; at the first run, each existing
+Crates made before Cratekeeper v0.7.0 have no creation line; at the first run, each existing
 crate a mod claims by exact name is recorded as that mod's (`adopt crate ... (id N)`, once).
 Exact claims only: the mod could already empty such a crate. A crate matched only by a prefix
 is never adopted; delete those by hand in Mixxx.
@@ -219,7 +219,7 @@ is never adopted; delete those by hand in Mixxx.
 For crates whose names you don't know in advance, claim a prefix:
 `Owns(crate_prefixes=frozenset({"~Suggested next from "}))` covers every crate whose name
 starts with it, for `add_to_crate`, `remove_from_crate` and `delete_crate` while Mixxx is closed.
-It doesn't grant live writes, and the harness doesn't create those crates at launch. A prefix
+It doesn't grant live writes, and Cratekeeper doesn't create those crates at launch. A prefix
 that covers another mod's crate or prefix is a conflict (both mods skipped), and an
 `other_crates` mod loses every crate under another mod's prefix.
 
@@ -249,7 +249,7 @@ each checked against what the mod owns: crate membership (`add_to_crate`, `remov
 `empty_crate`), `update_metadata`, `remove_track`, `move_track`, `swap_locations`, cues
 (`copy_hot_cues`, `set_cue_position`, `set_cue_length`, `add_hot_cues`, `set_intro_end`, `set_outro_start`,
 `set_cue_look`), the beatgrid (`set_beats`, `set_bpm`) and `set_bpm_lock`. Plan mods run first, then session mods. To test one, use
-`mixxx_harness.testing.session()`: a real guarded `Session` on a throwaway database.
+`cratekeeper.testing.session()`: a real guarded `Session` on a throwaway database.
 
 ## Verified facts
 
