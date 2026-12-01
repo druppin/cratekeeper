@@ -174,7 +174,7 @@ A mod is a pip package that publishes one object through an entry point:
 
 ```toml
 [project.entry-points."cratekeeper.mods"]
-suggest-next = "mixxx_suggest_next:mod"
+suggest-next = "cratekeeper_suggest_next:mod"
 ```
 
 The object has `name`, `version`, `owns` and `plan(con)` (`cratekeeper/mods.py`):
@@ -223,7 +223,7 @@ It doesn't grant live writes, and Cratekeeper doesn't create those crates at lau
 that covers another mod's crate or prefix is a conflict (both mods skipped), and an
 `other_crates` mod loses every crate under another mod's prefix.
 
-`Owns(new_cues=True)` (one mod at most, 2026-11-14: mixxx-cue-guess) lets a session mod add hot
+`Owns(new_cues=True)` (one mod at most, 2026-11-14: cratekeeper-cue-guess) lets a session mod add hot
 cues to a track that has none (`ctx.add_hot_cues`, refused if the track has any) and set any
 hot cue's color and label (`ctx.set_cue_look`), never a position. It may also set an intro
 end or outro start where none is set (`ctx.set_intro_end`, `ctx.set_outro_start`); one you set is

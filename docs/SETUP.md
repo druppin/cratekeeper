@@ -107,18 +107,18 @@ Open Mixxx from the menu. Before it starts, Cratekeeper backs up your library to
 
 [`MODS.md`](../MODS.md) lists known mods. Each one needs two lines in your `pyproject.toml`:
 its package name under `dependencies`, and where to get it under `[tool.uv.sources]`. For
-example, mixxx-cue-guess:
+example, cratekeeper-cue-guess:
 
 ```toml
 dependencies = [
     "cratekeeper",
     "PySide6-Essentials>=6.5",
-    "mixxx-cue-guess",
+    "cratekeeper-cue-guess",
 ]
 ...
 [tool.uv.sources]
 cratekeeper = { git = "https://github.com/druppin/cratekeeper", tag = "v0.7.1" }
-mixxx-cue-guess = { git = "https://github.com/druppin/mixxx-cue-guess", tag = "v0.1.0" }
+cratekeeper-cue-guess = { git = "https://github.com/druppin/cratekeeper-cue-guess", tag = "v0.1.0" }
 ```
 
 Use the mod's newest release for the tag (its GitHub page lists releases on the right). Then

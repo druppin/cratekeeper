@@ -4,7 +4,7 @@ A mod is an object published by a pip package as an entry point in the "cratekee
 group:
 
     [project.entry-points."cratekeeper.mods"]
-    suggest-next = "mixxx_suggest_next:mod"
+    suggest-next = "cratekeeper_suggest_next:mod"
 
 It has `name`, `version`, `owns` (an Owns), and one of:
 - `plan(con) -> [Change]`: given a read-only connection, say what should change. Cratekeeper
