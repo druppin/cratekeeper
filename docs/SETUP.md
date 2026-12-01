@@ -118,7 +118,7 @@ dependencies = [
 ...
 [tool.uv.sources]
 cratekeeper = { git = "https://github.com/druppin/cratekeeper", tag = "v0.8.0" }
-cratekeeper-cue-guess = { git = "https://github.com/druppin/cratekeeper-cue-guess", tag = "v0.1.0" }
+cratekeeper-cue-guess = { git = "https://github.com/druppin/cratekeeper-cue-guess", tag = "v0.4.0" }
 ```
 
 Use the mod's newest release for the tag (its GitHub page lists releases on the right). Then
