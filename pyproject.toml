@@ -1,6 +1,6 @@
 [project]
 name = "cratekeeper"
-version = "0.7.1"
+version = "0.8.0"
 description = "The one way into Mixxx's mixxxdb.sqlite: writes only while Mixxx is closed, verified schema, backups"
 license = "GPL-2.0-or-later"
 license-files = ["LICENSE"]

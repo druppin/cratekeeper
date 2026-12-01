@@ -9,7 +9,7 @@ anything outside that. Modules: `cratekeeper.db` (the only way into the database
 
 ![The dashboard's Cratekeeper tab: a "Mixxx is closed — safe to launch" status line, one row per mod with its switch, version, description, what it claims and its state (on, live, off), and Cratekeeper version with Check for updates](docs/dashboard.png)
 
-**Status: 0.7.1, pre-1.0.** The mod interface may still change. If something gets in the
+**Status: 0.8.0, pre-1.0.** The mod interface may still change. If something gets in the
 way of the mod you're writing, open an issue; changes that would help other mods too get
 made before 1.0.
 
@@ -31,7 +31,7 @@ menu entries, mods and one-button updates. What follows is the plain install, fo
 and scripts.
 
 ```
-pip install "cratekeeper[gui] @ git+https://github.com/druppin/cratekeeper@v0.7.1"
+pip install "cratekeeper[gui] @ git+https://github.com/druppin/cratekeeper@v0.8.0"
 ```
 
 Drop `[gui]` if you don't need the dashboard (it pulls in PySide6). Mods pin a tag the same

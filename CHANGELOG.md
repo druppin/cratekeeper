@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 (2026-12-01)
+
+Cratekeeper (formerly mixxx-harness), and performance and maintenance modes.
+
+- **Performance and maintenance modes.** Performance mode (the default) keeps the crates you
+  hid, and the crates and playlists mods ask to hide through an optional
+  `performance_hide(con)`, out of Mixxx. Maintenance mode shows everything. Switch on the
+  dashboard's Cratekeeper tab; it takes effect at the next pass. Playlists are parked like
+  hidden crates; one whose id Mixxx reused meanwhile comes back with a new id and its
+  protection. The protection tabs show what's hidden and which mod asked.
 
 **mixxx-harness is now Cratekeeper.** The package is `cratekeeper`, the module `cratekeeper`,
 the repo `druppin/cratekeeper` (GitHub redirects the old URLs).
