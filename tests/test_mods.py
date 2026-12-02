@@ -328,7 +328,7 @@ class Protected(unittest.TestCase):
                     self.step(ctx)
 
         for step in (lambda c: c.remove_from_crate("Gig", 1), lambda c: c.empty_crate("Gig", [1, 2]),
-                     lambda c: c.delete_crate("Gig")):
+                     lambda c: c.delete_crate("Gig"), lambda c: c.rename_crate("Gig", "Gig 2")):
             _, warnings = self.run_mods([S(step)])
             self.assertIn("'Gig' is protected", warnings[0])
         self.run_mods([S(lambda c: c.remove_track(2))])

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.0 (2026-12-01)
+
+- **Session mods can rename crates:** `ctx.rename_crate(old, new, why="")`. Both names must be the
+  mod's to write (its own crates, or every unclaimed one with `other_crates`), the new name free, the
+  crate not locked in Mixxx and not protected at keep or above. The crate keeps its id, tracks and
+  protection; logged to `actions.log` like a removal.
+- `ctx.may_write_crate(name)`: whether a crate is the mod's to change.
+
 ## 0.9.0 (2026-12-01)
 
 The mixxx-harness names are gone; every known mod has moved to Cratekeeper.

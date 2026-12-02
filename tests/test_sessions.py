@@ -234,5 +234,65 @@ class Sessions(unittest.TestCase):
         self.assertIn("neither plan(), session(), live() nor performance_hide()", warnings[0])
 
 
+class RenameCrate(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.db = self.tmp / "mixxxdb.sqlite"
+        make_db(self.db, [(str(self.tmp / "a.mp3"), 4)], str(self.tmp))
+        con = sqlite3.connect(self.db)
+        con.executescript("INSERT INTO crates (name) VALUES ('House'), ('Taken'), ('Locked'), ('Theirs');"
+                          "UPDATE crates SET locked = 1 WHERE name = 'Locked';"
+                          "INSERT INTO crate_tracks (crate_id, track_id) SELECT id, 1 FROM crates WHERE name = 'House';")
+        con.commit()
+        con.close()
+        patcher = mock.patch.object(db, "mixxx_running", return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.log = self.tmp / "actions.log"
+
+    def run_step(self, step, dry_run=False):
+        seen = {}
+
+        def body(ctx):
+            seen["may"] = {c: ctx.may_write_crate(c) for c in ("House", "Theirs", "New name")}
+            with ctx.write():
+                step(ctx)
+        other = PlanMod("other", Owns(crates=frozenset({"Theirs"})), [])
+        _, warnings = mods.run(self.db, [SessionMod("s", Owns(other_crates=True), body), other], self.tmp / "bk",
+                               self.log, dry_run=dry_run, when="after")
+        return seen.get("may"), warnings
+
+    def names(self):
+        return {r[0]: r[1] for r in sqlite3.connect(self.db).execute("SELECT id, name FROM crates")}
+
+    def test_rename_keeps_id_and_tracks_and_logs(self):
+        before = self.names()
+        may, warnings = self.run_step(lambda c: c.rename_crate("House", "House - all", why="from the dashboard"))
+        self.assertEqual(warnings, [])
+        self.assertEqual(may, {"House": True, "Theirs": False, "New name": True})
+        cid = next(i for i, n in before.items() if n == "House")
+        self.assertEqual(self.names()[cid], "House - all")
+        self.assertEqual(list(db.crate_members(db.connect(self.db), "House - all")), [1])
+        self.assertIn(f"s: rename crate 'House' to 'House - all' (id {cid}): from the dashboard", self.log.read_text())
+
+    def test_refusals(self):
+        cases = {"exists": lambda c: c.rename_crate("House", "Taken"),
+                 "locked": lambda c: c.rename_crate("Locked", "Unlocked"),
+                 "not something s owns": lambda c: c.rename_crate("Theirs", "Mine"),
+                 "owns": lambda c: c.rename_crate("House", "Theirs"),  # onto another mod's name
+                 "no such crate": lambda c: c.rename_crate("Gone", "X"),
+                 "empty": lambda c: c.rename_crate("House", "  ")}
+        before = self.names()
+        for why, step in cases.items():
+            _, warnings = self.run_step(step)
+            self.assertTrue(warnings and why.split()[-1] in warnings[0], (why, warnings))
+        self.assertEqual(self.names(), before)
+
+    def test_dry_run_renames_nothing(self):
+        before = self.names()
+        self.run_step(lambda c: c.rename_crate("House", "Other"), dry_run=True)
+        self.assertEqual(self.names(), before)
+
+
 if __name__ == "__main__":
     unittest.main()

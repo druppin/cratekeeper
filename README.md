@@ -246,10 +246,12 @@ A mod whose work is a sequence (read, decide, write, read again: a cue check, sa
 session mod: instead of `plan(con)` it has `session(ctx)` (`mods.Session`). It reads through
 `ctx.con` and writes inside `with ctx.write():` (one transaction each) through `ctx`'s methods,
 each checked against what the mod owns: crate membership (`add_to_crate`, `remove_from_crate`,
-`empty_crate`), `update_metadata`, `remove_track`, `move_track`, `swap_locations`, cues
+`empty_crate`), `rename_crate(old, new)` (both names yours; refused if taken, locked in Mixxx, or protected at
+keep or above; protection follows the crate), `update_metadata`, `remove_track`, `move_track`, `swap_locations`, cues
 (`copy_hot_cues`, `set_cue_position`, `set_cue_length`, `add_hot_cues`, `set_intro_end`, `set_outro_start`,
 `set_cue_look`), the beatgrid (`set_beats`, `set_bpm`) and `set_bpm_lock`. Plan mods run first, then session mods. To test one, use
-`cratekeeper.testing.session()`: a real guarded `Session` on a throwaway database.
+`cratekeeper.testing.session()`: a real guarded `Session` on a throwaway database. `ctx.may_write_crate(name)` says whether a crate is
+the mod's to change (for showing what it may rename or edit).
 
 ## Verified facts
 

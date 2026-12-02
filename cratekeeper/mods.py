@@ -335,6 +335,34 @@ class Session:
         cid, n = self._do(f"delete crate {crate!r}", self._may(crate), delete)
         self._pending.append(f"delete crate {crate!r} (id {cid}, {n} tracks)" + (f": {why}" if why else ""))
 
+    def may_write_crate(self, crate: str) -> bool:
+        """Whether this mod may change `crate`: its own claim, and no other mod's name or prefix.
+        For showing what it may rename or edit; protection levels are checked on each write."""
+        return self._may(crate)
+
+    def rename_crate(self, old: str, new: str, why: str = "") -> None:
+        """Rename a crate this mod may write to a name it may also write. Refused if that name is
+        taken, the crate is locked in Mixxx, or protected at keep or above. Protection follows the
+        crate (it's kept by id)."""
+        new = (new or "").strip()
+        what = f"rename crate {old!r} to {new!r}"
+        if not new:
+            raise Refused(f"{what}: the new name is empty")
+        self._guard(what, "rename_crate", old)
+
+        def rename(con):
+            cid = db.crate_id(con, old)
+            if cid is None:
+                raise Refused(f"{what}: there's no such crate")
+            if new != old and db.crate_id(con, new) is not None:
+                raise Refused(f"{what}: a crate with that name exists")
+            if con.execute("SELECT COALESCE(locked, 0) FROM crates WHERE id = ?", (cid,)).fetchone()[0]:
+                raise Refused(f"{what}: the crate is locked in Mixxx")
+            con.execute("UPDATE crates SET name = ? WHERE id = ?", (new, cid))
+            return cid
+        cid = self._do(what, self._may(old) and self._may(new), rename)
+        self._pending.append(f"{what} (id {cid})" + (f": {why}" if why else ""))
+
     def empty_crate(self, crate: str, tids, why: str = "") -> None:
         for tid in tids:
             self.remove_from_crate(crate, tid, why)
