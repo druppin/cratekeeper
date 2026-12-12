@@ -14,6 +14,7 @@ it overlaps.
 |-----|--------------|------|-------------|
 | [cratekeeper-cue-guess](https://github.com/druppin/cratekeeper-cue-guess) | Guesses hot cues (and intro/outro markers) for tracks that have none, and puts them in a crate for review. Ships a default model; can also learn from your own cues | crate `Cues: review`, `new_cues` | v0.4.0 with Cratekeeper v0.8.0 |
 | [cratekeeper-rekordbox-export](https://github.com/druppin/cratekeeper-rekordbox-export) | Exports your library (or chosen playlists and crates) to a rekordbox.xml for rekordbox to import, after Mixxx closes and from its dashboard tab | nothing (read-only) | v0.2.0 with Cratekeeper v0.8.0 |
+| [cratekeeper-set-builder](https://github.com/druppin/cratekeeper-set-builder) | Plans harmonic DJ sets from your library: suggests the next track by Camelot move, energy and BPM, routes a set toward tracks you want to reach, and analyzes phrases (cue export is a preview for now). A dashboard tab; also runs standalone | nothing (read-only) | v0.2.0 with Cratekeeper v0.10.0 |
 
 ## Add your mod
 
