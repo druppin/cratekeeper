@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.0 (2026-12-11)
+
+- **Fix: a launch could hang after Mixxx closed.** If a session mod's save was refused because
+  another program (a dashboard, say) was reading the library at that moment, the library stayed
+  locked: every later write in that launch failed, and a backup of the library waited forever, so
+  the launch never finished and every new one was refused. Now the save is cancelled and the
+  library let go; the mod gets the error, as before.
+
 ## 0.11.0 (2026-12-11)
 
 - **Install a mod from the dashboard:** type its GitHub `owner/repo` (or paste its link) on the
