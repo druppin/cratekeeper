@@ -288,7 +288,11 @@ class Session:
         finally:
             self._in_write = False
         with self._as_core():
-            self.con.execute("ROLLBACK" if self.dry_run else "COMMIT")
+            try:
+                self.con.execute("ROLLBACK" if self.dry_run else "COMMIT")
+            except sqlite3.Error:  # a COMMIT refused (another reader) keeps the transaction and its lock
+                self.con.execute("ROLLBACK")
+                raise
         if not self.dry_run:
             for line in pending:
                 log_action(self._actions_log, self._mod.name, line)

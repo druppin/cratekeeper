@@ -100,6 +100,8 @@ table or column it touches.
 ## Changing Cratekeeper itself
 
 - Tests: `uv run python -m unittest discover tests`; they must pass.
+- Release with `scripts/release.sh X.Y.Z "title"` after writing its CHANGELOG.md section: it bumps the
+  version the docs pin, tags, pushes and makes the GitHub Release.
 - Every Mixxx fact in the code must be verified on Mixxx 2.5.6 (source or a real library) and
   recorded in README.md's "Verified facts", with the date.
 - Keep the eight promises in README.md ("What the core promises"); nothing else goes in the core.

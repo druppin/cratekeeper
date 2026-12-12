@@ -47,7 +47,7 @@ override-dependencies = ["cratekeeper @ git+https://github.com/druppin/cratekeep
 cratekeeper = { git = "https://github.com/druppin/cratekeeper", tag = "v0.11.0" }
 ```
 
-The Cratekeeper version appears twice (`@v0.11.0` and `tag = "v0.11.0"`). The dashboard changes both
+The Cratekeeper version appears twice (after `@` and in `tag = "…"`). The dashboard changes both
 when it updates; if you ever edit them by hand, keep them the same.
 
 Then install it:

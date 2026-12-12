@@ -67,6 +67,28 @@ class Sessions(unittest.TestCase):
         self.assertIn("cs: track 1: remove from crate 'Gig' (not marked yet)", self.log.read_text())
         self.assertEqual(len(list((self.tmp / "bk").iterdir())), 1)
 
+    def test_a_refused_commit_lets_go_of_the_library(self):
+        reader = sqlite3.connect(self.db, isolation_level=None)
+        outcomes = []
+
+        def body(ctx):
+            with ctx._as_core():
+                ctx.con.execute("PRAGMA busy_timeout = 0")
+            reader.execute("BEGIN")
+            reader.execute("SELECT count(*) FROM library").fetchall()  # a dashboard reading at that moment
+            try:
+                with ctx.write():
+                    ctx.add_to_crate("Gig", 1)
+            except sqlite3.OperationalError as e:
+                outcomes.append(str(e))
+            reader.execute("COMMIT")
+            with ctx.write():  # was "cannot start a transaction within a transaction"
+                ctx.add_to_crate("Gig", 2)
+
+        done, warnings = self.run_mods([SessionMod("cs", OWNS_TRACKS, body)])
+        self.assertEqual((warnings, outcomes, self.members("Gig")), ([], ["database is locked"], [2]))
+        db.backup(self.db, self.tmp / "copy.sqlite")  # what hung a real launch: the lock was never let go
+
     def test_new_cues_only_on_tracks_without_hot_cues_and_only_with_the_claim(self):
         guesser = Owns(crates=frozenset({"Cues: review"}), new_cues=True)
 
