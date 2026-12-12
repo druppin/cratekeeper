@@ -107,6 +107,41 @@ def _sync(env: Path) -> subprocess.CompletedProcess:
     return subprocess.run([_uv(), "sync", "--project", str(env)], capture_output=True, text=True, timeout=600)
 
 
+def _change(cfg, env: Path, cmd: list[str]) -> str:
+    """Run a uv command that edits and syncs the env, keeping the old files for rollback(); put back on failure."""
+    _check_idle(cfg)
+    kept = {f: (env / f"{f}.previous").read_bytes() for f in FILES if (env / f"{f}.previous").exists()}
+    for f in FILES:
+        if (env / f).exists():
+            shutil.copy2(env / f, env / f"{f}.previous")
+    done = subprocess.run([_uv(), *cmd, "--project", str(env)], capture_output=True, text=True, timeout=600)
+    if done.returncode != 0:
+        _restore(env)
+        _sync(env)
+        raise RuntimeError(f"uv {cmd[0]} failed, so nothing changed:\n{done.stderr[-2000:]}")
+    if (env / "pyproject.toml").read_bytes() == (env / "pyproject.toml.previous").read_bytes():
+        for f, b in kept.items():  # nothing changed: keep what rollback() went back to before
+            (env / f"{f}.previous").write_bytes(b)
+        raise RuntimeError("already installed at its newest release; nothing changed")
+    return done.stderr
+
+
+def add(cfg, env: Path, repo: str) -> str:
+    """Install the mod on GitHub at "owner/repo", pinned to its newest release like the rest."""
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+        raise ValueError(f"not owner/repo: {repo!r}")
+    tag = latest(repo)["tag"]
+    if not re.fullmatch(VERSION, tag):  # it came from the network
+        raise ValueError(f"{repo}'s newest release isn't a vX.Y.Z tag: {tag!r}")
+    return _change(cfg, env, ["add", f"git+https://github.com/{repo}", "--tag", tag])
+
+
+def remove(cfg, env: Path, package: str) -> str:
+    if package == PACKAGE:
+        raise ValueError("that's Cratekeeper itself, not a mod")
+    return _change(cfg, env, ["remove", package])
+
+
 def install(cfg, env: Path, tags: dict[str, str]) -> str:
     """Pin each {package: tag} and sync once. On failure the old files come back and the error is raised."""
     for tag in tags.values():
@@ -136,7 +171,8 @@ def can_roll_back(env: Path) -> str | None:
         return None
     old, now = prev.read_text(), (env / "pyproject.toml").read_text()
     back = [f"{p} {t}" for p in pinned(env) if (t := _tag(old, p)) and t != _tag(now, p)]
-    return ", ".join(back) or None
+    sources = lambda text: set(tomllib.loads(text).get("tool", {}).get("uv", {}).get("sources", {}))
+    return ", ".join(back) or ("the mods before the last add or remove" if sources(old) != sources(now) else None)
 
 
 def rollback(cfg, env: Path) -> str:

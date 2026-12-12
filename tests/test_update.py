@@ -93,6 +93,32 @@ class Update(unittest.TestCase):
         self.assertEqual(update.current_tag(self.env), "v0.3.0")  # Cratekeeper untouched
         self.assertEqual(update.can_roll_back(self.env), "cue-guess v0.1.0")
 
+    def test_add_and_remove_run_uv_and_roll_back_on_failure(self):
+        ok, bad = subprocess.CompletedProcess([], 0, "", "added"), subprocess.CompletedProcess([], 1, "", "uv says no")
+        last = PYPROJECT.replace("v0.1.0", "v0.0.9")  # from the last update
+        (self.env / "pyproject.toml.previous").write_text(last)
+        with mock.patch.object(update, "latest", return_value={"tag": "v0.2.0"}), \
+                mock.patch.object(update.subprocess, "run", return_value=ok) as run, \
+                self.assertRaisesRegex(RuntimeError, "already installed"):
+            update.add(self.cfg, self.env, "someone/new-mod")  # uv changed nothing: an earlier add did it
+        self.assertEqual((self.env / "pyproject.toml.previous").read_text(), last)
+        (self.env / "pyproject.toml.previous").write_text(PYPROJECT)
+        self.assertEqual(run.call_args.args[0][1:5], ["add", "git+https://github.com/someone/new-mod", "--tag", "v0.2.0"])
+        added = PYPROJECT + 'new-mod = { git = "x", tag = "v0.2.0" }\n'  # as uv would
+        (self.env / "pyproject.toml").write_text(added)
+        self.assertEqual(update.can_roll_back(self.env), "the mods before the last add or remove")
+        with mock.patch.object(update.subprocess, "run", return_value=bad), synced(), \
+                self.assertRaises(RuntimeError):
+            update.remove(self.cfg, self.env, "cue-guess")
+        self.assertEqual((self.env / "pyproject.toml").read_text(), added)
+        for args in [("add", "not a repo"), ("remove", "cratekeeper")]:
+            with self.assertRaises(ValueError):
+                getattr(update, args[0])(self.cfg, self.env, args[1])
+        with mock.patch.object(update, "latest", return_value={"tag": 'v1"; evil'}), self.assertRaises(ValueError):
+            update.add(self.cfg, self.env, "someone/new-mod")
+        with mock.patch.object(db, "mixxx_running", return_value=True), self.assertRaises(update.Busy):
+            update.remove(self.cfg, self.env, "cue-guess")
+
 
 if __name__ == "__main__":
     unittest.main()

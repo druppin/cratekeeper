@@ -31,7 +31,7 @@ menu entries, mods and one-button updates. What follows is the plain install, fo
 and scripts.
 
 ```
-pip install "cratekeeper[gui] @ git+https://github.com/druppin/cratekeeper@v0.9.0"
+pip install "cratekeeper[gui] @ git+https://github.com/druppin/cratekeeper@v0.11.0"
 ```
 
 Drop `[gui]` if you don't need the dashboard (it pulls in PySide6). Mods pin a tag the same
@@ -79,7 +79,8 @@ Updates: if the menu runs Cratekeeper from its own uv project (a `pyproject.toml
 checks GitHub's latest release of Cratekeeper and of every mod pinned the same way
 (`my-mod = { git = "https://github.com/owner/my-mod", tag = "v0.1.0" }` under
 `[tool.uv.sources]`), shows their notes, and installs them all at once (swaps the tags, runs
-`uv sync`). Mods installed from a local path aren't checked; they run what's checked out. It
+`uv sync`). `python -m cratekeeper add owner/repo` installs a new mod that way (newest release,
+via `uv add`) and `remove package-name` uninstalls one; both keep the old files for "Roll back". Mods installed from a local path aren't checked; they run what's checked out. It
 refuses while Mixxx or a launch runs. A failed sync puts the old versions back; "Roll back"
 undoes the last install. A release reaches the button only once it's a GitHub Release tagged
 `vX.Y.Z`, not just a tag.

@@ -4,6 +4,8 @@ installed mod's changes are applied before Mixxx opens and again after it closes
     python -m cratekeeper launch      # back up, apply, start Mixxx, apply again on close
     python -m cratekeeper plan        # dry run: print what each mod would change
     python -m cratekeeper dashboard   # a window with one page per mod (needs PySide6)
+    python -m cratekeeper add owner/repo      # install a mod's newest GitHub release into the menu's env
+    python -m cratekeeper remove package-name # uninstall one (both refused while Mixxx runs)
 
 Config: ~/.config/cratekeeper/config.toml (or $CRATEKEEPER_CONFIG); every key optional:
     mixxx_db = "~/.mixxx/mixxxdb.sqlite"   # Linux; on Windows set it (location not verified yet)

@@ -296,6 +296,25 @@ class Host(unittest.TestCase):
         app.processEvents()
 
     @unittest.skipIf(QApplication is None, "needs PySide6 (uv sync, dev group)")
+    def test_dashboard_installs_a_mod_by_repo(self):
+        from cratekeeper import dashboard, update
+        app = QApplication.instance() or QApplication([])
+        env = Path(tempfile.mkdtemp())
+        (env / "pyproject.toml").write_text('[project]\nname = "cratekeeper-env"\n')
+        with mock.patch.dict(os.environ, {"CRATEKEEPER_ENV": str(env)}), \
+                mock.patch.object(update, "add", return_value="") as add:
+            u = dashboard.Updates(self.cfg)
+            u.repo.setText("https://github.com/someone/new-mod/")
+            u.add.click()
+            u.job.result()
+            u.poll()
+        add.assert_called_once_with(self.cfg, env, "someone/new-mod")
+        self.assertEqual(u.repo.text(), "")
+        self.assertIn("done", u.status.text())
+        u.close()
+        app.processEvents()
+
+    @unittest.skipIf(QApplication is None, "needs PySide6 (uv sync, dev group)")
     def test_home_tab_rows_and_status(self):
         from cratekeeper import dashboard
         live = FakeMod("live-one", Owns(crates=frozenset({"A", "B"}), live=True), [])

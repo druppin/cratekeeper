@@ -277,7 +277,8 @@ def switch_effect(cfg, name, on) -> str:
 
 class Updates(QWidget):
     """One row: the installed Cratekeeper and GitHub-pinned mods, Check for updates, and a quiet roll back
-    link. Newer releases' notes and one Install for all of them appear below it. Only in the menu's
+    link. Newer releases' notes and one Install for all of them appear below it; under that, a box to
+    install a new mod by its GitHub owner/repo (update.add). Only in the menu's
     Cratekeeper environment (update.env_dir()); a dev checkout says so."""
 
     def __init__(self, cfg):
@@ -289,6 +290,11 @@ class Updates(QWidget):
         self.back = QPushButton(flat=True)
         self.back.setStyleSheet("color: palette(placeholder-text); text-decoration: underline;")
         self.back.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.repo = QLineEdit(placeholderText="New mod: GitHub owner/repo, as listed in MODS.md")
+        self.add = QPushButton("Install mod")
+        add_row = QHBoxLayout()
+        add_row.addWidget(self.repo, 1)
+        add_row.addWidget(self.add)
         row = QHBoxLayout()
         row.addWidget(self.status, 1)
         row.addWidget(self.check)
@@ -298,6 +304,7 @@ class Updates(QWidget):
         layout.addLayout(row)
         layout.addWidget(self.notes)
         layout.addWidget(self.install, 0, Qt.AlignmentFlag.AlignRight)
+        layout.addLayout(add_row)
         self.notes.hide()
         self.install.hide()
         self.check.clicked.connect(lambda: self.run(lambda: update.check(self.env), self.checked))
@@ -306,14 +313,16 @@ class Updates(QWidget):
             self.installed, "Installing updates…"))
         self.back.clicked.connect(lambda: self.run(lambda: update.rollback(self.cfg, self.env), self.installed,
                                                    "Rolling back…"))
+        self.add.clicked.connect(self.add_mod)
+        self.repo.returnPressed.connect(self.add_mod)
         self.timer = QTimer(self, interval=200, timeout=self.poll)
         self.show_installed()
 
     def show_installed(self):
         if not self.env:
             self.status.setText("This isn't the menu's Cratekeeper environment (a development copy?), so updates are off here.")
-            self.check.hide()
-            self.back.hide()
+            for w in (self.check, self.back, self.repo, self.add):
+                w.hide()
             return
         self.staging = bool(os.environ.get("CRATEKEEPER_ENV"))
         mods = [f"{p} {update.current_tag(self.env, p)}" for p in update.pinned(self.env) if p != update.PACKAGE]
@@ -323,10 +332,15 @@ class Updates(QWidget):
         self.back.setText(f"roll back to {prev}")
         self.back.setVisible(bool(prev))
 
+    def add_mod(self):
+        repo = self.repo.text().strip().removeprefix("https://github.com/").strip("/")
+        if repo:
+            self.run(lambda: update.add(self.cfg, self.env, repo), self.installed, f"Installing {repo}…")
+
     def run(self, work, then, busy="Checking GitHub…"):
         if self.job:
             return
-        for b in (self.check, self.install, self.back):
+        for b in (self.check, self.install, self.back, self.add):
             b.setEnabled(False)
         self.status.setText(busy)
         self.job, self.then = self.pool.submit(work), then
@@ -337,7 +351,7 @@ class Updates(QWidget):
             return
         self.timer.stop()
         job, self.job = self.job, None
-        for b in (self.check, self.install, self.back):
+        for b in (self.check, self.install, self.back, self.add):
             b.setEnabled(True)
         try:
             result = job.result()
@@ -364,6 +378,7 @@ class Updates(QWidget):
             self.status.setText(f"{self.status.text()}\ncouldn't check {p}: {why}")
 
     def installed(self, _):
+        self.repo.clear()
         self.install.hide()
         self.notes.hide()
         self.show_installed()

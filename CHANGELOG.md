@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.11.0 (2026-12-11)
+
+- **Install a mod from the dashboard:** type its GitHub `owner/repo` (or paste its link) on the
+  Cratekeeper tab and press **Install mod**. It's pinned to its newest release, so Check for updates
+  covers it from then on. From a terminal: `python -m cratekeeper add owner/repo` and
+  `python -m cratekeeper remove package-name`. Both run `uv add` / `uv remove` on the menu's
+  environment, refuse while Mixxx or a launch runs, and put the old files back if uv fails.
+- **Roll back** also undoes the last add or remove. Installing a mod that's already there changes
+  nothing and keeps what roll back would restore.
+
 ## 0.10.0 (2026-12-01)
 
 - **Session mods can rename crates:** `ctx.rename_crate(old, new, why="")`. Both names must be the

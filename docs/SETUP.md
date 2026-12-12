@@ -41,13 +41,13 @@ dependencies = [
 [tool.uv]
 package = false
 # Mods ask for the Cratekeeper version they were built against; this makes them all use this one.
-override-dependencies = ["cratekeeper @ git+https://github.com/druppin/cratekeeper@v0.9.0"]
+override-dependencies = ["cratekeeper @ git+https://github.com/druppin/cratekeeper@v0.11.0"]
 
 [tool.uv.sources]
-cratekeeper = { git = "https://github.com/druppin/cratekeeper", tag = "v0.9.0" }
+cratekeeper = { git = "https://github.com/druppin/cratekeeper", tag = "v0.11.0" }
 ```
 
-The Cratekeeper version appears twice (`@v0.9.0` and `tag = "v0.9.0"`). The dashboard changes both
+The Cratekeeper version appears twice (`@v0.11.0` and `tag = "v0.11.0"`). The dashboard changes both
 when it updates; if you ever edit them by hand, keep them the same.
 
 Then install it:
@@ -105,7 +105,18 @@ Open Mixxx from the menu. Before it starts, Cratekeeper backs up your library to
 
 ## 4. Add a mod
 
-[`MODS.md`](../MODS.md) lists known mods. Each one needs two lines in your `pyproject.toml`:
+[`MODS.md`](../MODS.md) lists known mods. With Mixxx closed, type one's GitHub `owner/repo`
+(or paste its GitHub link) into the box at the bottom of the dashboard's Cratekeeper tab and press
+**Install mod**, then reopen the dashboard. Or from a terminal; both pin its newest release and sync:
+
+```sh
+uv run --project ~/.local/share/cratekeeper-env python -m cratekeeper add druppin/cratekeeper-cue-guess
+```
+
+`remove cratekeeper-cue-guess` uninstalls it the same way. If uv fails, nothing changes, and
+the dashboard's **roll back** undoes the last add or remove.
+
+By hand instead: each mod needs two lines in your `pyproject.toml`:
 its package name under `dependencies`, and where to get it under `[tool.uv.sources]`. For
 example, cratekeeper-cue-guess:
 
@@ -117,7 +128,7 @@ dependencies = [
 ]
 ...
 [tool.uv.sources]
-cratekeeper = { git = "https://github.com/druppin/cratekeeper", tag = "v0.9.0" }
+cratekeeper = { git = "https://github.com/druppin/cratekeeper", tag = "v0.11.0" }
 cratekeeper-cue-guess = { git = "https://github.com/druppin/cratekeeper-cue-guess", tag = "v0.4.0" }
 ```
 

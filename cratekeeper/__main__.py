@@ -5,6 +5,16 @@ from cratekeeper import host
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) == 2 and argv[0] in ("add", "remove"):
+        from cratekeeper import update
+        env = update.env_dir()
+        if not env:
+            sys.exit("not running from the menu's cratekeeper-env (or $CRATEKEEPER_ENV): nothing to install into")
+        try:
+            print(getattr(update, argv[0])(host.load_config(), env, argv[1]), file=sys.stderr)
+        except (ValueError, RuntimeError, OSError) as e:  # Busy, uv refused, no network / no releases
+            sys.exit(str(e))
+        return 0
     if len(argv) != 1 or argv[0] not in ("launch", "plan", "dashboard"):
         print(host.__doc__, file=sys.stderr)
         return 2
