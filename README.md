@@ -31,7 +31,7 @@ menu entries, mods and one-button updates. What follows is the plain install, fo
 and scripts.
 
 ```
-pip install "cratekeeper[gui] @ git+https://github.com/druppin/cratekeeper@v0.12.0"
+pip install "cratekeeper[gui] @ git+https://github.com/druppin/cratekeeper@v0.13.0"
 ```
 
 Drop `[gui]` if you don't need the dashboard (it pulls in PySide6). Mods pin a tag the same

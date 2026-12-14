@@ -41,10 +41,10 @@ dependencies = [
 [tool.uv]
 package = false
 # Mods ask for the Cratekeeper version they were built against; this makes them all use this one.
-override-dependencies = ["cratekeeper @ git+https://github.com/druppin/cratekeeper@v0.12.0"]
+override-dependencies = ["cratekeeper @ git+https://github.com/druppin/cratekeeper@v0.13.0"]
 
 [tool.uv.sources]
-cratekeeper = { git = "https://github.com/druppin/cratekeeper", tag = "v0.12.0" }
+cratekeeper = { git = "https://github.com/druppin/cratekeeper", tag = "v0.13.0" }
 ```
 
 The Cratekeeper version appears twice (after `@` and in `tag = "…"`). The dashboard changes both
@@ -128,7 +128,7 @@ dependencies = [
 ]
 ...
 [tool.uv.sources]
-cratekeeper = { git = "https://github.com/druppin/cratekeeper", tag = "v0.12.0" }
+cratekeeper = { git = "https://github.com/druppin/cratekeeper", tag = "v0.13.0" }
 cratekeeper-cue-guess = { git = "https://github.com/druppin/cratekeeper-cue-guess", tag = "v0.4.0" }
 ```
 
