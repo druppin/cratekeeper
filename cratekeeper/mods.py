@@ -52,6 +52,7 @@ class Owns:
     fields: frozenset[str] = frozenset()  # library columns it may edit (db.METADATA_FIELDS)
     tracks: bool = False  # may hide or move tracks and edit their cues; one mod at most
     new_cues: bool = False  # may add hot cues to a track that has none, set an intro end or outro start where none is set, and set hot cues' color and label; one mod at most
+    crate_tracks: bool = False  # may move cues and write the beatgrid (and lock, never unlock, its BPM) of tracks while they're in a crate it owns; never over a locked BPM; any number of mods
     live: bool = False  # asks to set its named crates' tracks while Mixxx runs (live.py); you allow it in config
 
 
@@ -388,17 +389,36 @@ class Session:
         return self._do(f"track {dst}: copy hot cues from track {src}, shifted {shift}", self._mod.owns.tracks,
                         db.copy_hot_cues, src, dst, shift)
 
+    def _in_own_crate(self, tid: int | None, grid: bool = False) -> bool:
+        """Owns.crate_tracks: the track is in a crate this mod may write, now; for a grid write, its BPM isn't locked."""
+        if not self._mod.owns.crate_tracks or tid is None:
+            return False
+        with self._as_core():
+            crates = [n for (n,) in self.con.execute(
+                "SELECT c.name FROM crates c JOIN crate_tracks t ON t.crate_id = c.id WHERE t.track_id = ?", (tid,))]
+            locked = grid and self.con.execute("SELECT COALESCE(bpm_lock, 0) FROM library WHERE id = ?", (tid,)).fetchone()[0]
+        return any(self._may(c) for c in crates) and not locked
+
+    def _cue_track(self, cue_id: int) -> int | None:
+        with self._as_core():
+            row = self.con.execute("SELECT track_id FROM cues WHERE id = ?", (cue_id,)).fetchone()
+        return row[0] if row else None
+
     def set_cue_position(self, cue_id: int, position: float) -> None:
-        self._do(f"cue {cue_id}: move to {position}", self._mod.owns.tracks, db.set_cue_position, cue_id, position)
+        self._do(f"cue {cue_id}: move to {position}", self._mod.owns.tracks or self._in_own_crate(self._cue_track(cue_id)),
+                 db.set_cue_position, cue_id, position)
 
     def set_cue_length(self, cue_id: int, length: float) -> None:
-        self._do(f"cue {cue_id}: length {length}", self._mod.owns.tracks, db.set_cue_length, cue_id, length)
+        self._do(f"cue {cue_id}: length {length}", self._mod.owns.tracks or self._in_own_crate(self._cue_track(cue_id)),
+                 db.set_cue_length, cue_id, length)
 
     def set_beats(self, tid: int, beats: bytes) -> None:
-        self._do(f"track {tid}: beatgrid rewritten", self._mod.owns.tracks, db.set_beats, tid, beats)
+        self._do(f"track {tid}: beatgrid rewritten", self._mod.owns.tracks or self._in_own_crate(tid, grid=True),
+                 db.set_beats, tid, beats)
 
     def set_bpm(self, tid: int, bpm: float) -> None:
-        self._do(f"track {tid}: BPM set to {bpm:g}", self._mod.owns.tracks, db.set_bpm, tid, bpm)
+        self._do(f"track {tid}: BPM set to {bpm:g}", self._mod.owns.tracks or self._in_own_crate(tid, grid=True),
+                 db.set_bpm, tid, bpm)
 
     def add_hot_cues(self, tid: int, cues: list[tuple[float, int, str]]) -> list[int]:
         return self._do(f"track {tid}: add {len(cues)} hot cues at {[round(c[0]) for c in cues]}", self._mod.owns.new_cues,
@@ -415,8 +435,8 @@ class Session:
                  db.set_cue_look, cue_id, color, label)
 
     def set_bpm_lock(self, tid: int, locked: bool = True) -> None:
-        self._do(f"track {tid}: BPM {'locked' if locked else 'unlocked'}", self._mod.owns.tracks,
-                 db.set_bpm_lock, tid, locked)
+        self._do(f"track {tid}: BPM {'locked' if locked else 'unlocked'}",
+                 self._mod.owns.tracks or (locked and self._in_own_crate(tid)), db.set_bpm_lock, tid, locked)
 
 
 def run(db_path: str | Path, mods: list, backup_dir: str | Path, actions_log: str | Path,

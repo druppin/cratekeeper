@@ -234,6 +234,13 @@ in `length` when no start is set, else start `position`, end `position + length`
 copying cues stay with `tracks=True`. Hot cues it writes are type 1 and length 0, like every
 hot cue Mixxx 2.5.6 writes.
 
+`Owns(crate_tracks=True)` (any number of mods, 2026-12-14: cratekeeper-cue-guess) lets a session mod
+work on the tracks in a crate it owns, while they're in it: move and resize their cues and
+intro/outro (`ctx.set_cue_position`, `ctx.set_cue_length`), write their beatgrid (`ctx.set_bpm`,
+`ctx.set_beats`) and lock their BPM (`ctx.set_bpm_lock`). Never over a locked BPM, and never
+unlocking one: a grid you locked stays yours. It isn't exclusive, so it runs beside the one mod
+with `tracks=True` (which may do all of this on any track, and hide or move tracks).
+
 A mod can also offer a dashboard page: an optional `page()` method returning a PySide6 widget.
 
 A mod that should update its crates while Mixxx runs (like "Suggested next") sets

@@ -115,6 +115,48 @@ class Sessions(unittest.TestCase):
             self.assertIn("not something other owns", warnings[0])
         self.assertEqual(self.digest(), before)
 
+    def test_crate_tracks_only_in_its_own_crate_and_never_over_a_locked_bpm(self):
+        import struct
+        grid = lambda bpm, first: (b"\x0a\x09\x09" + struct.pack("<d", bpm)  # noqa: E731  BeatGrid-2.0: BPM, first beat
+                                   + b"\x12" + bytes([len(db._enc_varint(first)) + 1]) + b"\x08" + db._enc_varint(first))
+        con = sqlite3.connect(self.db)
+        con.execute("UPDATE library SET beats_version = 'BeatGrid-2.0', bpm = 87, bpm_lock = 0, beats = ?", (grid(87.0, 1000),))
+        con.execute("INSERT INTO cues (track_id, type, position, length, hotcue) VALUES (2, 1, 50, 0, 0)")
+        db.add_to_crate(con, "Cues: review", 1)
+        con.commit()
+        con.close()
+        reviewer = Owns(crates=frozenset({"Cues: review"}), crate_tracks=True)
+        cue1, cue2 = (db.connect(self.db).execute("SELECT min(id) FROM cues WHERE track_id = ?", (t,)).fetchone()[0] for t in (1, 2))
+
+        def in_crate(ctx):
+            with ctx.write():
+                ctx.set_cue_position(cue1, 12345)
+                ctx.set_cue_length(cue1, 0)
+                ctx.set_bpm(1, 174)
+                ctx.set_beats(1, grid(174.0, 2000))
+                ctx.set_bpm_lock(1)
+
+        _, warnings = self.run_mods([SessionMod("cg", reviewer, in_crate)])
+        self.assertEqual(warnings, [])
+        row = db.connect(self.db).execute("SELECT bpm, bpm_lock, beats, beats_version FROM library WHERE id = 1").fetchone()
+        self.assertEqual((row[0], row[1], db.beat_frames(row[2], row[3])), (174, 1, [2000]))
+
+        before = self.digest()
+        for name, write in (("outside its crate: a cue", lambda ctx: ctx.set_cue_position(cue2, 1)),
+                            ("outside its crate: a grid", lambda ctx: ctx.set_bpm(2, 174)),
+                            ("over a locked BPM", lambda ctx: ctx.set_bpm(1, 90)),
+                            ("unlocking", lambda ctx: ctx.set_bpm_lock(1, False))):
+            def body(ctx, write=write):
+                with ctx.write():
+                    write(ctx)
+            _, warnings = self.run_mods([SessionMod("cg", reviewer, body)])
+            self.assertIn("not something cg owns", warnings[0], name)
+        self.assertEqual(self.digest(), before)
+        # any number of mods: beside cratesync's `tracks` and another crate_tracks holder, none is skipped
+        others = [SessionMod("cs", OWNS_TRACKS, lambda ctx: None), SessionMod("cg", reviewer, lambda ctx: None),
+                  SessionMod("b2", Owns(crates=frozenset({"Other"}), crate_tracks=True), lambda ctx: None)]
+        self.assertEqual(mods.vet(others)[1], [])
+
     def test_intro_end_and_outro_start_only_where_unset(self):
         con = sqlite3.connect(self.db)
         con.execute("INSERT INTO cues (track_id, type, position, length, hotcue) VALUES (2, 6, 500, 0, -1)")  # no end

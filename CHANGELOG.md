@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.0 (2026-12-14)
+
+- **A narrower permission for working on a crate's tracks:** `Owns(crate_tracks=True)` lets a mod move
+  cues and intro/outro, write the beatgrid and lock the BPM of tracks while they're in a crate it
+  owns. Never over a locked BPM, never unlocking. Unlike `tracks`, any number of mods may hold it, so
+  cratekeeper-cue-guess can write Beat This grids to its review crate beside cratesync, which holds
+  `tracks`. (Claiming `tracks` for this made Cratekeeper skip both.)
+
 ## 0.12.0 (2026-12-11)
 
 - **Fix: a launch could hang after Mixxx closed.** If a session mod's save was refused because
