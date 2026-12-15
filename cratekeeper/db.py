@@ -402,6 +402,17 @@ def set_bpm_lock(con, tid: int, locked: bool = True) -> None:
     con.execute("UPDATE library SET bpm_lock = ? WHERE id = ?", (int(locked), tid))
 
 
+def clear_cues(con, tid: int) -> int:
+    """Take away a track's hot cues and the end of its intro and the start of its outro (the
+    layouts set_intro_end and set_outro_start write, undone), so the track is as if never cued:
+    for a file that's now another mix. The main cue and loops stay. Returns the hot cues removed."""
+    n = con.execute("DELETE FROM cues WHERE track_id = ? AND hotcue >= 0", (tid,)).rowcount
+    con.execute("UPDATE cues SET length = 0 WHERE track_id = ? AND type = 6", (tid,))
+    con.execute("UPDATE cues SET length = position + length, position = -1 "
+                "WHERE track_id = ? AND type = 7 AND position != -1", (tid,))
+    return n
+
+
 def copy_hot_cues(con, src: int, dst: int, shift: float = 0.0) -> list[tuple[int, int]]:
     """Copy src's hot cues onto dst, moved by `shift` samples. Returns [(src cue id, new id)]."""
     out = []

@@ -115,6 +115,26 @@ class Sessions(unittest.TestCase):
             self.assertIn("not something other owns", warnings[0])
         self.assertEqual(self.digest(), before)
 
+    def test_clear_cues_takes_hot_cues_intro_end_and_outro_start(self):
+        con = sqlite3.connect(self.db)
+        con.execute("INSERT INTO cues (track_id, type, position, length, hotcue) VALUES (1, 6, 10, 500, -1)")
+        con.execute("INSERT INTO cues (track_id, type, position, length, hotcue) VALUES (1, 7, 9000, 1000, -1)")
+        con.execute("INSERT INTO cues (track_id, type, position, length, hotcue) VALUES (1, 2, 10, 0, -1)")
+        con.commit()
+        con.close()
+
+        def body(ctx):
+            with ctx.write():
+                self.assertEqual(ctx.clear_cues(1, why="another mix"), 4)
+
+        _, warnings = self.run_mods([SessionMod("cs", OWNS_TRACKS, body)])
+        self.assertEqual(warnings, [])
+        con = db.connect(self.db)
+        self.assertEqual(db.hot_cues(con, 1), [])
+        rows = {r[0]: (r[1], r[2]) for r in con.execute("SELECT type, position, length FROM cues WHERE track_id = 1")}
+        self.assertEqual(rows, {6: (10, 0), 7: (-1, 10000), 2: (10, 0)})
+        self.assertIn("cleared (another mix)", Path(self.log).read_text())
+
     def test_crate_tracks_only_in_its_own_crate_and_never_over_a_locked_bpm(self):
         import struct
         grid = lambda bpm, first: (b"\x0a\x09\x09" + struct.pack("<d", bpm)  # noqa: E731  BeatGrid-2.0: BPM, first beat
@@ -217,6 +237,7 @@ class Sessions(unittest.TestCase):
             (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.move_track(1, "/x.mp3")),
             (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.swap_locations(1, 2)),
             (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.copy_hot_cues(1, 2)),
+            (Owns(crates=frozenset({"Mine"}), new_cues=True, crate_tracks=True), lambda ctx: ctx.clear_cues(1)),
             (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.set_cue_position(1, 0.0)),
             (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.set_cue_length(1, 0.0)),
             (Owns(crates=frozenset({"Mine"})), lambda ctx: ctx.set_beats(1, b"")),

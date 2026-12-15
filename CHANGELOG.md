@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.0 (2026-12-15)
+
+- **Clearing a track's cues:** `ctx.clear_cues(tid, why)` (needs `Owns(tracks=True)`) removes the
+  track's hot cues, its intro end and its outro start, for a file that is now another mix (cratesync's
+  kept extended versions), so cue-guess can guess it afresh. The main cue and loops stay. It's logged
+  to actions.log as a destructive change; the launch's backup still has the old cues.
+
 ## 0.13.0 (2026-12-14)
 
 - **A narrower permission for working on a crate's tracks:** `Owns(crate_tracks=True)` lets a mod move

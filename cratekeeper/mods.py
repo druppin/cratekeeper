@@ -389,6 +389,12 @@ class Session:
         return self._do(f"track {dst}: copy hot cues from track {src}, shifted {shift}", self._mod.owns.tracks,
                         db.copy_hot_cues, src, dst, shift)
 
+    def clear_cues(self, tid: int, why: str = "") -> int:
+        """Remove the track's hot cues, intro end and outro start (db.clear_cues). Needs Owns.tracks.
+        Logged to actions.log: cues you set are gone (the launch's backup still has them)."""
+        return self._do(f"track {tid}: hot cues, intro end and outro start cleared", self._mod.owns.tracks,
+                        db.clear_cues, tid, destructive=True, why=why)
+
     def _in_own_crate(self, tid: int | None, grid: bool = False) -> bool:
         """Owns.crate_tracks: the track is in a crate this mod may write, now; for a grid write, its BPM isn't locked."""
         if not self._mod.owns.crate_tracks or tid is None:
