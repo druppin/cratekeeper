@@ -379,6 +379,16 @@ class Session:
         self._do(f"track {tid}: hide from the library", self._mod.owns.tracks, db.remove_track, tid,
                  _kept(self._protected), destructive=True, why=why)
 
+    def add_hidden(self, path: str, why: str = "") -> int:
+        """Give a file no track holds a hidden row before Mixxx's rescan would add it (db.add_hidden).
+        Needs Owns(tracks=True). Logged to actions.log with its id."""
+        path = str(path)
+        if db.track_id(self.con, path, hidden=True) is not None:
+            raise Refused(f"add hidden {path!r}: a track already holds that file")
+        tid = self._do(f"add hidden {path!r}", self._mod.owns.tracks, db.add_hidden, path)
+        self._pending.append(f"add hidden {path!r} (id {tid})" + (f" ({why})" if why else ""))
+        return tid
+
     def move_track(self, tid: int, new_path: str) -> None:
         self._do(f"track {tid}: move to {new_path}", self._mod.owns.tracks, db.move_track, tid, new_path)
 

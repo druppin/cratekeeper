@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **`ctx.add_hidden(path)`** (`Owns(tracks=True)`): gives a file no track holds a hidden library row
+  before Mixxx's startup rescan would add it as a visible one (cratesync's `_quarantine/`). Logged to
+  `actions.log`.
+
 ## 0.14.0 (2026-12-15)
 
 - **Clearing a track's cues:** `ctx.clear_cues(tid, why)` (needs `Owns(tracks=True)`) removes the

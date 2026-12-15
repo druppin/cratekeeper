@@ -453,6 +453,16 @@ def remove_track(con, tid: int, keep_crates=()) -> None:
     con.execute("UPDATE library SET mixxx_deleted = 1 WHERE id = ?", (tid,))
 
 
+def add_hidden(con, path: str) -> int:
+    """Give the file at `path` (absolute, held by no track_locations row) a hidden library row, so
+    a rescan finds it known and leaves it out (README, Verified facts: the scanner adds with
+    unremove=false). For files kept inside the music folder that Mixxx mustn't show. Returns the id."""
+    loc = con.execute("INSERT INTO track_locations (location, filename, directory, filesize, fs_deleted, "
+                      "needs_verification) VALUES (?, ?, ?, ?, 0, 0)",
+                      (path, os.path.basename(path), os.path.dirname(path), os.path.getsize(path))).lastrowid
+    return con.execute("INSERT INTO library (location, mixxx_deleted) VALUES (?, 1)", (loc,)).lastrowid
+
+
 def relocate(con, moves: dict[int, str], old_root: str, new_root: str) -> None:
     """Point track_locations rows at new absolute paths ({location id: new path}) and swap
     the library folder old_root -> new_root. Library ids, crates and cues are untouched."""
