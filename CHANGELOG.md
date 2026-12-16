@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.0 (2026-12-15)
 
 - **`ctx.add_hidden(path)`** (`Owns(tracks=True)`): gives a file no track holds a hidden library row
   before Mixxx's startup rescan would add it as a visible one (cratesync's `_quarantine/`). Logged to
