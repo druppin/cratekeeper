@@ -18,9 +18,11 @@ uses. Any other version can be read but never written (see "What the core promis
 
 **Platforms:** Linux is tested and in daily use. macOS and Windows testing is still in progress:
 
-- macOS: not supported yet. The check for a running Mixxx reads `/proc`, which macOS doesn't
-  have, so every write is refused (safe, but nothing gets applied). The default database path
-  is Linux's too; set `mixxx_db` in the config.
+- macOS: written for, never run there. The check for a running Mixxx uses `pgrep -ix mixxx`;
+  that process name is unverified. The database is looked for where Mixxx 2.5's source puts it:
+  `~/Library/Containers/org.mixxx.mixxx/Data/Library/Application Support/Mixxx/` (signed,
+  sandboxed builds), else `~/Library/Application Support/Mixxx/`; set `mixxx_db` if yours is
+  elsewhere. Mixxx is started with `open -W -a Mixxx`, which waits until it quits.
 - Windows: written for, never run there. The process name (`mixxx.exe`), database location,
   launch lock and notifications are unverified.
 

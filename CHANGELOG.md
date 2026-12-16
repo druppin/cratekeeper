@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **macOS: writes are no longer always refused.** The check for a running Mixxx uses `pgrep`
+  there instead of `/proc`, which macOS doesn't have. The process name `mixxx` is still to
+  check on a Mac.
+- **macOS: the database is found without config,** in Mixxx's sandbox container or, failing
+  that, `~/Library/Application Support/Mixxx/` (from Mixxx 2.5's source; still to check on a Mac).
+- **macOS: Mixxx is started with `open -W -a Mixxx`** by default (`mixxx` isn't on PATH there);
+  `-W` waits until it quits, so mods still run after it closes.
+
 ## 0.13.0 (2026-12-14)
 
 - **A narrower permission for working on a crate's tracks:** `Owns(crate_tracks=True)` lets a mod move

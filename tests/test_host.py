@@ -58,6 +58,16 @@ class Host(unittest.TestCase):
         with self.assertRaises(ValueError):
             host.load_config(str(bad))
 
+    def test_mac_default_db(self):
+        home = self.tmp / "home"
+        with mock.patch.object(host.sys, "platform", "darwin"), mock.patch.dict(os.environ, {"HOME": str(home)}):
+            self.assertEqual(host.default_db(), host.MAC_DBS[0])  # neither exists: the sandboxed one
+            plain = Path(os.path.expanduser(host.MAC_DBS[1]))
+            plain.parent.mkdir(parents=True)
+            plain.touch()
+            self.assertEqual(host.default_db(), host.MAC_DBS[1])
+            self.assertEqual(host.default_cmd(), "open -W -a Mixxx")
+
     def test_launch_applies_before_and_after_mixxx(self):
         seen, steps = [], []
 

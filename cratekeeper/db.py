@@ -10,6 +10,7 @@ import os
 import sqlite3
 import struct
 import subprocess
+import sys
 from pathlib import Path
 
 VERIFIED_SCHEMAS = {"39"}  # Mixxx 2.5.6; add a version only after checking its schema
@@ -36,6 +37,13 @@ def mixxx_running() -> bool:
         out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True,
                              check=True).stdout
         return any(line.split(",")[0].strip('"').lower() == "mixxx.exe" for line in out.splitlines())
+    if sys.platform == "darwin":
+        # Process name mixxx (Mixxx.app/Contents/MacOS/mixxx) is assumed, not yet checked on a Mac.
+        # pgrep exits 0 on a match, 1 on none, anything else on an error: fail closed then.
+        code = subprocess.run(["pgrep", "-ix", "mixxx"], capture_output=True).returncode
+        if code > 1:
+            raise RuntimeError(f"pgrep failed ({code}); can't tell whether Mixxx is running")
+        return code == 0
     for pid in filter(str.isdigit, os.listdir("/proc")):
         try:
             if Path(f"/proc/{pid}/comm").read_text().strip().lower() == "mixxx":

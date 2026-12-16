@@ -107,6 +107,18 @@ class MixxxRunningWindows(unittest.TestCase):
         self.assertFalse(self.check('INFO: No tasks are running which match the specified criteria.\n'))
 
 
+class MixxxRunningMac(unittest.TestCase):
+    def check(self, code):
+        done = mock.Mock(returncode=code)
+        with mock.patch.object(db.sys, "platform", "darwin"), mock.patch.object(db.subprocess, "run", return_value=done):
+            return db.mixxx_running()
+
+    def test_pgrep(self):
+        self.assertTrue(self.check(0))
+        self.assertFalse(self.check(1))
+        with self.assertRaises(RuntimeError):  # fails closed: a pgrep error never reads as "not running"
+            self.check(2)
+
 if __name__ == "__main__":
     unittest.main()
 

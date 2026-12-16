@@ -8,8 +8,8 @@ installed mod's changes are applied before Mixxx opens and again after it closes
     python -m cratekeeper remove package-name # uninstall one (both refused while Mixxx runs)
 
 Config: ~/.config/cratekeeper/config.toml (or $CRATEKEEPER_CONFIG); every key optional:
-    mixxx_db = "~/.mixxx/mixxxdb.sqlite"   # Linux; on Windows set it (location not verified yet)
-    mixxx_cmd = "mixxx"                  # e.g. "mixxx --settings-path ~/mixxx-test"
+    mixxx_db = "~/.mixxx/mixxxdb.sqlite"   # Linux; macOS: see MAC_DBS; on Windows set it (not verified yet)
+    mixxx_cmd = "mixxx"                  # e.g. "mixxx --settings-path ~/mixxx-test"; macOS: "open -W -a Mixxx"
     state_dir = "~/.local/state/cratekeeper"   # backups/, host.log (Windows: ~/AppData/Local/cratekeeper)
     actions_log = "<state_dir>/actions.log"
     backups_kept = 20
@@ -26,6 +26,7 @@ import os
 import shlex
 import signal
 import subprocess
+import sys
 import time
 import tomllib
 from dataclasses import dataclass
@@ -37,6 +38,21 @@ from cratekeeper import db, lists, live, mods
 
 log = logging.getLogger("cratekeeper")
 DEFAULT_CONFIG = "~/.config/cratekeeper/config.toml"
+# Mixxx 2.5 on macOS (src/util/sandbox.cpp): a signed build is sandboxed into its container,
+# an unsigned one isn't. Source-read, not yet seen on a Mac.
+MAC_DBS = ("~/Library/Containers/org.mixxx.mixxx/Data/Library/Application Support/Mixxx/mixxxdb.sqlite",
+           "~/Library/Application Support/Mixxx/mixxxdb.sqlite")
+
+
+def default_db() -> str:
+    if sys.platform != "darwin":
+        return "~/.mixxx/mixxxdb.sqlite"
+    return next((p for p in MAC_DBS if Path(os.path.expanduser(p)).is_file()), MAC_DBS[0])
+
+
+def default_cmd() -> str:
+    # Mixxx.app isn't on PATH; -W makes open wait until Mixxx quits, so mods run after it closes.
+    return "open -W -a Mixxx" if sys.platform == "darwin" else "mixxx"
 
 
 @dataclass
@@ -62,8 +78,8 @@ def load_config(path: str | None = None) -> Config:
     default_state = "~/AppData/Local/cratekeeper" if os.name == "nt" else "~/.local/state/cratekeeper"
     state = Path(os.path.expanduser(raw.get("state_dir", default_state)))
     return Config(
-        mixxx_db=Path(os.path.expanduser(raw.get("mixxx_db", "~/.mixxx/mixxxdb.sqlite"))),
-        mixxx_cmd=[os.path.expanduser(a) for a in shlex.split(raw.get("mixxx_cmd", "mixxx"))],
+        mixxx_db=Path(os.path.expanduser(raw.get("mixxx_db", default_db()))),
+        mixxx_cmd=[os.path.expanduser(a) for a in shlex.split(raw.get("mixxx_cmd", default_cmd()))],
         state_dir=state,
         actions_log=Path(os.path.expanduser(raw.get("actions_log", str(state / "actions.log")))),
         backups_kept=int(raw.get("backups_kept", 20)),
