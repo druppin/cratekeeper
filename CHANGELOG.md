@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.15.1 (2026-12-17)
+
+- **Fix: the dashboard lagged.** `db.hot_cue_counts` scanned every cue once per track (Mixxx has no
+  index on `cues.track_id`): 1.5 s on a 2,000-track library. cratekeeper-cue-guess's page calls it
+  twice every 5 s, so the window spent most of its time blocked. It's one grouped query now (7 ms),
+  with the same results.
+
 ## 0.15.0 (2026-12-15)
 
 - **`ctx.add_hidden(path)`** (`Owns(tracks=True)`): gives a file no track holds a hidden library row
