@@ -135,9 +135,12 @@ def crate_members(con, crate: str) -> dict[int, str]:
 
 def hot_cue_counts(con) -> dict[int, int]:
     """{library id: hot cue count} for every track in the library (hot cue = hotcue >= 0)."""
+    # One grouped pass: cues has no track_id index, so a per-track subquery scans it once per track.
     rows = con.execute(
-        """SELECT l.id, (SELECT count(*) FROM cues c WHERE c.track_id = l.id AND c.hotcue >= 0)
-           FROM library l WHERE l.mixxx_deleted = 0""")
+        """SELECT l.id, coalesce(c.n, 0) FROM library l
+           LEFT JOIN (SELECT track_id, count(*) n FROM cues WHERE hotcue >= 0 GROUP BY track_id) c
+             ON c.track_id = l.id
+           WHERE l.mixxx_deleted = 0""")
     return dict(rows.fetchall())
 
 
