@@ -53,6 +53,7 @@ class Owns:
     tracks: bool = False  # may hide or move tracks and edit their cues; one mod at most
     new_cues: bool = False  # may add hot cues to a track that has none, set an intro end or outro start where none is set, and set hot cues' color and label; one mod at most
     crate_tracks: bool = False  # may move cues and write the beatgrid (and lock, never unlock, its BPM) of tracks while they're in a crate it owns; never over a locked BPM; any number of mods
+    guest_tracks: bool = False  # may add tracks (copied from another Mixxx library) and hide the ones it added; one mod at most
     live: bool = False  # asks to set its named crates' tracks while Mixxx runs (live.py); you allow it in config
 
 
@@ -96,7 +97,8 @@ def _claims(m) -> list[str]:
            [f"crate prefix {p!r}" for p in m.owns.crate_prefixes] + \
            (["every unclaimed crate"] if m.owns.other_crates else []) + \
            [f"field {f!r}" for f in m.owns.fields] + (["tracks and cues"] if m.owns.tracks else []) + \
-           (["new hot cues, intro/outro and cue colors"] if m.owns.new_cues else [])
+           (["new hot cues, intro/outro and cue colors"] if m.owns.new_cues else []) + \
+           (["adding tracks"] if m.owns.guest_tracks else [])
 
 
 def vet(mods: list) -> tuple[list, list[str]]:
@@ -212,6 +214,22 @@ def crate_records(actions_log) -> dict[str, tuple[str, int]]:
         elif not m["more"] and not m["tail"]:
             out[crate] = (m["mod"], cid)
     return out
+
+
+_ADDED = re.compile(r"^\S+ (?P<mod>.+?): add track .* \(id (?P<id>\d+)\)$")
+
+
+def added_line(path: str, tid: int) -> str:
+    return f"add track {path!r} (id {tid})"
+
+
+def track_records(actions_log) -> dict[int, str]:
+    """{library id: mod} for every track actions.log says a mod added (Owns.guest_tracks)."""
+    try:
+        lines = Path(actions_log).read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return {}
+    return {int(m["id"]): m["mod"] for m in map(_ADDED.match, lines) if m}
 
 
 def _adopt(con, mods, records: dict, actions_log=None) -> dict:
@@ -449,6 +467,38 @@ class Session:
     def set_cue_look(self, cue_id: int, color: int, label: str) -> None:
         self._do(f"cue {cue_id}: color {color:#08x}, label {label!r}", self._mod.owns.new_cues,
                  db.set_cue_look, cue_id, color, label)
+
+    def added_tracks(self) -> set[int]:
+        """Ids of the tracks this mod added (actions.log, and this session's), hidden or not."""
+        if getattr(self, "_added", None) is None:
+            self._added = {t for t, m in track_records(self._actions_log).items() if m == self._mod.name}
+        return self._added
+
+    def add_track(self, path: str, row: dict, cues=()) -> int:
+        """Add the file at `path` with the library columns `row` (db.track_columns) and `cues`
+        (db.CUE_COLUMNS), as another Mixxx 2.5.6 library holds them. Needs Owns(guest_tracks=True).
+        A hidden track this mod added at that path comes back instead; any other track there is
+        refused. Logged as "add track '<path>' (id N)": that line lets the mod hide it later."""
+        path, what = str(path), f"add track {str(path)!r}"
+
+        def add(con):
+            row_ = con.execute("SELECT l.id, l.mixxx_deleted FROM library l JOIN track_locations t ON t.id = l.location "
+                               "WHERE t.location = ?", (path,)).fetchone()
+            if row_ is None:
+                return db.add_track(con, path, row, cues)
+            if not row_[1] or row_[0] not in self.added_tracks():
+                raise Refused(f"{what}: track {row_[0]} already holds that file")
+            db.readd_track(con, row_[0], row, cues)
+            return row_[0]
+        tid = self._do(what, self._mod.owns.guest_tracks, add)
+        self.added_tracks().add(tid)
+        self._pending.append(added_line(path, tid))
+        return tid
+
+    def hide_added_track(self, tid: int, why: str = "") -> None:
+        """Hide a track this mod added (add_track), like remove_track."""
+        self._do(f"track {tid}: hide from the library", self._mod.owns.guest_tracks and tid in self.added_tracks(),
+                 db.remove_track, tid, _kept(self._protected), destructive=True, why=why)
 
     def set_bpm_lock(self, tid: int, locked: bool = True) -> None:
         self._do(f"track {tid}: BPM {'locked' if locked else 'unlocked'}",

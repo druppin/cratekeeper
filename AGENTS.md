@@ -44,6 +44,8 @@ Every mod has `name`, `version`, `owns` (`mods.Owns`) and one of:
   `delete_crate` works only on a crate the mod claims and that `actions.log` shows Cratekeeper
   created for it (README, "Deleting crates"). For crates named at run time, claim a prefix:
   `Owns(crate_prefixes=...)`, never live.
+  `Owns(guest_tracks=True)` (one mod at most) adds tracks from another library: `ctx.add_track`,
+  and later `ctx.hide_added_track` on those only.
 - `session(ctx)`: for read, decide, write, read again. Read via `ctx.con`; write inside
   `with ctx.write():` through `ctx` methods (see `mods.Session` in `cratekeeper/mods.py`).
 - Optional `live(writer, stop)`: runs in a thread while Mixxx runs;

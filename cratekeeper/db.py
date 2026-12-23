@@ -446,6 +446,49 @@ def swap_locations(con, a: int, b: int) -> None:
     con.execute("UPDATE library SET location = ? WHERE id = ?", (la, b))
 
 
+# --- tracks from another Mixxx 2.5.6 library (Owns.guest_tracks) ------------------------------
+# A row is copied as Mixxx wrote it there, minus what belongs to this library: its id and file,
+# whether it's hidden, when it was added, and this library's play history.
+_NOT_COPIED = {"id", "location", "mixxx_deleted", "datetime_added", "played", "timesplayed", "last_played_at"}
+CUE_COLUMNS = ("type", "position", "length", "hotcue", "label", "color")
+
+
+def track_columns(con) -> list[str]:
+    """The library columns a track copied from another library carries."""
+    return sorted({r[1] for r in con.execute("PRAGMA table_info(library)")} - _NOT_COPIED)
+
+
+def _set_track(con, tid: int, row: dict, cues) -> None:
+    bad = set(row) - set(track_columns(con))
+    bad |= {k for c in cues for k in c if k not in CUE_COLUMNS}
+    if bad:
+        raise ValueError(f"not a column a copied track may set: {sorted(bad)}")
+    cols = ", ".join(f"{k} = ?" for k in row)  # keys are whitelisted above
+    con.execute(f"UPDATE library SET mixxx_deleted = 0, played = 0, timesplayed = 0, last_played_at = NULL"
+                f"{', ' + cols if row else ''} WHERE id = ?", (*row.values(), tid))
+    con.execute("DELETE FROM cues WHERE track_id = ?", (tid,))
+    for c in cues:
+        con.execute(f"INSERT INTO cues (track_id, {', '.join(c)}) VALUES (?{', ?' * len(c)})", (tid, *c.values()))
+
+
+def add_track(con, path: str, row: dict, cues=()) -> int:
+    """Add the file at `path` (absolute, held by no track_locations row) with library columns `row`
+    (track_columns) and cues ({column: value}, CUE_COLUMNS). Returns its library id."""
+    loc = con.execute("INSERT INTO track_locations (location, filename, directory, filesize, fs_deleted, "
+                      "needs_verification) VALUES (?, ?, ?, ?, 0, 0)",
+                      (path, os.path.basename(path), os.path.dirname(path), os.path.getsize(path))).lastrowid
+    tid = con.execute("INSERT INTO library (location) VALUES (?)", (loc,)).lastrowid
+    _set_track(con, tid, row, cues)
+    return tid
+
+
+def readd_track(con, tid: int, row: dict, cues=()) -> None:
+    """Bring a hidden track back, its columns and cues replaced (add_track's, at the same path again)."""
+    con.execute("UPDATE track_locations SET filesize = ?, fs_deleted = 0 WHERE id = (SELECT location FROM library WHERE id = ?)",
+                (os.path.getsize(track_path(con, tid)), tid))
+    _set_track(con, tid, row, cues)
+
+
 def remove_track(con, tid: int, keep_crates=()) -> None:
     """Hide the track from the library and drop it from every crate but `keep_crates` (ids).
     Cues stay in the DB. Same as Mixxx's own Hide (README, Verified facts), except Mixxx keeps

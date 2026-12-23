@@ -241,6 +241,15 @@ intro/outro (`ctx.set_cue_position`, `ctx.set_cue_length`), write their beatgrid
 unlocking one: a grid you locked stays yours. It isn't exclusive, so it runs beside the one mod
 with `tracks=True` (which may do all of this on any track, and hide or move tracks).
 
+`Owns(guest_tracks=True)` (one mod at most, 2026-12-12: cratekeeper-b2b) lets a session mod add
+tracks copied from another Mixxx 2.5.6 library: `ctx.add_track(path, row, cues)`, with `row` the
+library columns `db.track_columns(con)` names (every column but the id, file, hidden flag, date added
+and play history) and `cues` dicts of `db.CUE_COLUMNS`. A file another track holds is refused. Each
+addition is logged as `add track '<path>' (id N)`; that record is what lets the mod hide the track
+later (`ctx.hide_added_track(tid, why)`, like `remove_track`) and add it again at the same path (the
+same row comes back). `ctx.added_tracks()` lists them. **Not yet checked on a running Mixxx 2.5.6**
+(see Verified facts); until it is, try it on a copied profile.
+
 A mod can also offer a dashboard page: an optional `page()` method returning a PySide6 widget.
 
 A mod that should update its crates while Mixxx runs (like "Suggested next") sets
@@ -290,6 +299,11 @@ the mod's to change (for showing what it may rename or edit).
 - **Beatgrid** (2026-11-19): `library.beats` is a protobuf (Mixxx's `beats.proto`).
   BeatGrid-2.0: field 1 the BPM message, field 2 the first beat. BeatMap-1.0: field 1
   repeated, one beat each. A beat's field 1 is its position in frames (int32).
+
+- **Tracks added from outside** (NOT YET VERIFIED, 2026-12-12): `db.add_track` writes a
+  `track_locations` row (fs_deleted 0, needs_verification 0) and a `library` row copied from another
+  2.5.6 library. To check on a copied profile: Mixxx shows and plays such a track from outside its
+  music folders, keeps its cues and grid, and doesn't mark it missing or rewrite it at startup.
 
 ## License
 
