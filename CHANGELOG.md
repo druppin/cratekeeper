@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.0 (2026-12-23)
 
 - **Changed: `performance_hide` counts only crates and playlists the mod owns** (crates it names or
   covers by a prefix, playlists under its `playlist_prefixes`). Before, a mod could hide any crate
