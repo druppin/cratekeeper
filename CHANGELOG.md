@@ -2,10 +2,27 @@
 
 ## Unreleased
 
+- **Changed: `performance_hide` counts only crates and playlists the mod owns** (crates it names or
+  covers by a prefix, playlists under its `playlist_prefixes`). Before, a mod could hide any crate
+  or playlist by name, yours included. cratekeeper-cue-guess hides only its own review crates, so
+  it's unaffected.
+
 - **Mods can add tracks from another Mixxx library:** `Owns(guest_tracks=True)` (one mod at most)
   with `ctx.add_track(path, row, cues)`, `ctx.hide_added_track(tid, why)` and `ctx.added_tracks()`.
   Each addition is logged to `actions.log`, and only tracks it shows the mod added can be hidden by
   it. For cratekeeper-b2b. Checked on Mixxx 2.5.6 (README, Verified facts).
+- **Mods can make playlists:** `Owns(playlist_prefixes=...)` with `ctx.add_to_playlist(name, tid)`
+  (appends in order; creates the playlist on first use, logged as `create playlist ... (id N,
+  created D)`) and `ctx.delete_playlist(name, why)`, only on playlists `actions.log` shows the mod
+  made (by id and `date_created`, since playlist ids are reused). Locked and pinned playlists are
+  refused; Auto DJ and history are never touched. One that comes back at a new id (hidden, or put
+  back after a deletion) stays the mod's: `cratekeeper: move playlist ...` in `actions.log`. For
+  cratekeeper-b2b to import a guest's playlists.
+- **Performance-only crates and playlists:** an optional mod method `performance_only(con) ->
+  (crate names, playlist names)`, limited to what the mod owns, names ones that must never leave
+  this computer. Mixxx still shows them in both modes; `host.performance_only(cfg)` gives
+  `{"crates": {id: mod}, "playlists": {id: mod}}`, recorded each pass and at launch, for exports to
+  leave out.
 
 ## 0.15.1 (2026-12-17)
 

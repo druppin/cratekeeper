@@ -161,10 +161,10 @@ class Hiding(Library):
         from cratekeeper.mods import Owns
 
         class Gig:
-            name, version, owns = "gig", "0", Owns()
+            name, version, owns = "gig", "0", Owns(crates=frozenset({"House"}), playlist_prefixes=frozenset({"Set"}))
 
             def performance_hide(self, con):
-                return ["House"], ["Set"]
+                return ["House", "Old"], ["Set"]  # Old isn't its own: left alone
 
         self.installed = [Gig()]
         host.set_hidden(self.cfg, [10], True)

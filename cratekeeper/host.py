@@ -16,7 +16,7 @@ Config: ~/.config/cratekeeper/config.toml (or $CRATEKEEPER_CONFIG); every key op
     live_mods = []                       # mods allowed to write their own crates while Mixxx runs
 
 Mods switched off in the dashboard are listed in <state_dir>/disabled_mods.json (entry-point names).
-Protection levels set there are in <state_dir>/protection.json; the mode (performance or maintenance) in mode.json; hidden crates and playlists in hidden.json (out of the library only while Mixxx can see it, in performance mode); the last snapshot of crates and
+Protection levels set there are in <state_dir>/protection.json; the mode (performance or maintenance) in mode.json; hidden crates and playlists in hidden.json; performance-only ones in performance_only.json (out of the library only while Mixxx can see it, in performance mode); the last snapshot of crates and
 playlists in lists.json; deletions waiting on you in deleted.json (lists.py).
 """
 import contextlib
@@ -164,6 +164,14 @@ def _pin_differs(con, kind: str, i: int, tracks: list) -> bool:
     return [r[:2] for r in tracks if r[0] in known] != [r[:2] for r in lists.playlist_tracks(con, i)]
 
 
+def _follow(cfg: Config, kind: str, old: int, new: int, data: dict) -> None:
+    """A playlist back at a new id (Mixxx gave its id away meanwhile): log it, so a mod that made
+    it still owns it (mods.playlist_records). Crate ids never change."""
+    if kind.startswith("playlist") and new != old:
+        mods.log_action(cfg.actions_log, "cratekeeper",
+                        mods.playlist_line("move", data["name"], new, data["date_created"], f", was {old}"))
+
+
 def _restore(cfg: Config, auto: list, pins: list, prot: dict) -> list[str]:
     """One transaction: put back `auto`, then re-pin `pins`. Returns what to log."""
     lines, moved = [], []
@@ -172,13 +180,14 @@ def _restore(cfg: Config, auto: list, pins: list, prot: dict) -> list[str]:
             new, name, n = (lists.restore_crate if kind == "crate" else lists.restore_playlist)(con, old, data)
             lines.append(f"restore {kind} {name!r} (id {new}{'' if new == old else f', was {old}'}, {n} tracks)")
             if new != old:
-                moved.append((kind + "s", old, new))
+                moved.append((kind + "s", old, new, data))
         for kind, i, tracks in pins:
-            i = next((new for k, old, new in moved if (k, old) == (kind, i)), i)
+            i = next((new for k, old, new, _ in moved if (k, old) == (kind, i)), i)
             back, out = (lists.pin_crate if kind == "crates" else lists.pin_playlist)(con, i, tracks)
             if back or out:
                 lines.append(f"pin {kind[:-1]} id {i}: put back {back} track(s), took out {out}")
-    for kind, old, new in moved:  # protection follows the item to its new id
+    for kind, old, new, data in moved:  # after the commit; protection follows the item to its new id
+        _follow(cfg, kind, old, new, data)
         e = prot[kind].pop(old)
         set_protection(cfg, kind, old, "off")
         set_protection(cfg, kind, new, e["level"], e.get("tracks"), e.get("date_created"))
@@ -266,27 +275,60 @@ def _present(con) -> dict:
                 "p.date_created FROM Playlists p WHERE p.hidden = 0")}}
 
 
-def mod_hides(cfg: Config, con, present: dict) -> dict:
-    """{"crates"|"playlists": {id: mod}}: what each mod's optional performance_hide(con) -> (crate
-    names, playlist names) asks to hide. A live mod's own crates are never hidden (it writes them
-    while Mixxx runs). A mod whose call fails is left out, with a log line."""
+def _ask_mods(cfg: Config, con, present: dict, method: str, keep) -> dict:
+    """{"crates"|"playlists": {id: mod}}: what each mod's optional `method`(con) -> (crate names,
+    playlist names) names, of what's `present`, where keep(mod, kind, name). A mod whose call
+    fails is left out, with a log line."""
     installed, _ = mods.load(disabled(cfg))
-    live_crates = {c for m in installed if live.allowed(m, cfg.live_mods) for c in m.owns.crates}
     out = {"crates": {}, "playlists": {}}
     for m in installed:
-        if not hasattr(m, "performance_hide"):
+        if not hasattr(m, method):
             continue
         try:
-            crates, playlists = m.performance_hide(con)
-            asked = {"crates": set(crates) - live_crates, "playlists": set(playlists)}
+            crates, playlists = getattr(m, method)(con)
+            asked = {"crates": set(crates), "playlists": set(playlists)}
         except Exception:
-            log.exception("%s: performance_hide() failed; nothing of its hidden", m.name)
+            log.exception("%s: %s() failed; nothing of it counted", m.name, method)
             continue
         for kind, names in asked.items():
             for i, item in present[kind].items():
-                if item["name"] in names:
+                if item["name"] in names and keep(m, kind, item["name"]):
                     out[kind].setdefault(i, m.name)
     return out
+
+
+def mod_hides(cfg: Config, con, present: dict) -> dict:
+    """What mods' performance_hide() asks to hide, of what each owns (mods.owns_list). A live mod's
+    own crates are never hidden (it writes them while Mixxx runs)."""
+    live_crates = {c for m in mods.load(disabled(cfg))[0] if live.allowed(m, cfg.live_mods) for c in m.owns.crates}
+    return _ask_mods(cfg, con, present, "performance_hide",
+                     lambda m, k, n: mods.owns_list(m.owns, k, n) and (k != "crates" or n not in live_crates))
+
+
+def performance_only(cfg: Config) -> dict:
+    """{"crates"|"playlists": {id: mod}}: crates and playlists for playing only, which must never
+    leave this computer: exports leave them out, in either mode. What mods' performance_only(con)
+    named, of what they own, at the last pass or launch (<state_dir>/performance_only.json). Read
+    it while Mixxx runs too. No file: none. A damaged one raises, so an export stops rather than
+    take them along."""
+    path = cfg.state_dir / "performance_only.json"
+    raw = lists.read_json(path, {})
+    try:
+        return {k: {int(i): str(n) for i, n in raw.get(k, {}).items()} for k in ("crates", "playlists")}
+    except (AttributeError, TypeError, ValueError):
+        raise ValueError(f"{path}: damaged; it's written again at the next launch") from None
+
+
+def note_performance_only(cfg: Config) -> None:
+    """Record what performance_only() returns, from what's in the library now. Never raises."""
+    try:
+        with closing(db.connect(cfg.mixxx_db)) as con:
+            got = _ask_mods(cfg, con, _present(con), "performance_only", lambda m, k, n: mods.owns_list(m.owns, k, n))
+        lists.write_json(cfg.state_dir / "performance_only.json",
+                         {k: {str(i): n for i, n in v.items()} for k, v in got.items()})
+    except Exception:
+        log.exception("noting performance-only crates and playlists failed")
+        notify("Noting performance-only crates failed; see the Cratekeeper log.")
 
 
 def unpark_hidden(cfg: Config, when: str) -> None:
@@ -315,6 +357,8 @@ def unpark_hidden(cfg: Config, when: str) -> None:
                         moved.append((kind, i, new, data))
                 h[pk] = {}
         _save_hidden(cfg, h)
+        for kind, old, new, data in moved:
+            _follow(cfg, kind, old, new, data)
         prot = protection(cfg)
         for kind, old, new, data in moved:  # protection follows it to its new id
             e = prot[kind].get(old)
@@ -365,6 +409,7 @@ def park_hidden(cfg: Config, when: str) -> None:
     except Exception:
         log.exception("%s Mixxx: hiding crates failed", when)
         notify("Hiding crates failed; see the Cratekeeper log.")
+    note_performance_only(cfg)
 
 
 def take_snapshot(cfg: Config) -> None:
@@ -392,6 +437,7 @@ def restore_deleted(cfg: Config, index: int) -> str:
         new, name, n = (lists.restore_crate if e["kind"] == "crate" else lists.restore_playlist)(con, e["id"], e["data"])
     line = f"restore {e['kind']} {name!r} (id {new}{'' if new == e['id'] else ', was ' + str(e['id'])}, {n} tracks)"
     mods.log_action(cfg.actions_log, "cratekeeper", line)
+    _follow(cfg, e["kind"], e["id"], new, e["data"])
     let_go(cfg, index)
     return line
 
@@ -417,7 +463,8 @@ def apply_mods(cfg: Config, when: str) -> None:  # when: "before" or "after" Mix
     try:
         installed, warnings = mods.load(disabled(cfg))
         planned, more = mods.run(cfg.mixxx_db, installed, cfg.backup_dir, cfg.actions_log, dry_run=False,
-                                 when=when, keep=cfg.backups_kept, protected=protected(cfg), hidden=mod_hidden(cfg))
+                                 when=when, keep=cfg.backups_kept, protected=protected(cfg), hidden=mod_hidden(cfg),
+                                 playlist_levels=protection(cfg)["playlists"])
     except Exception:
         log.exception("%s Mixxx: applying mods failed", when)
         notify("Mod changes failed; see the Cratekeeper log.")
@@ -437,6 +484,7 @@ def start_live(cfg: Config):
     try:
         installed, _ = mods.load(disabled(cfg))
         live.ensure_crates(cfg.mixxx_db, installed, cfg.live_mods, cfg.actions_log)
+        note_performance_only(cfg)  # a live crate made just now is one too
         stop, threads = live.start(cfg.mixxx_db, installed, cfg.live_mods, lambda: disabled(cfg), lambda: protected(cfg),
                                    lambda con: hidden_tracks(cfg, con))
         for t in threads:
@@ -573,7 +621,8 @@ def cancel_launch(cfg: Config) -> bool:
 def plan(cfg: Config) -> int:
     installed, warnings = mods.load(disabled(cfg))
     planned, more = mods.run(cfg.mixxx_db, installed, cfg.backup_dir, cfg.actions_log, dry_run=True,
-                             protected=protected(cfg), hidden=mod_hidden(cfg))
+                             protected=protected(cfg), hidden=mod_hidden(cfg),
+                             playlist_levels=protection(cfg)["playlists"])
     for w in warnings + more:
         print(w)
     if not installed:

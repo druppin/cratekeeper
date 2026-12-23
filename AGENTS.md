@@ -23,7 +23,9 @@ Cratekeeper, which refuses anything outside what a mod claims.
 - **Crates the user protects are off limits**, whatever you claim (README, promise 8): at
   `stay` no deleting; at `keep` no removing, deleting or live rewriting; at `freeze` or `pin`
   no change at all.
-  Expect those writes to be refused; don't retry them. Never write to playlists.
+  Expect those writes to be refused; don't retry them. Write only to playlists your mod made
+  (`Owns(playlist_prefixes=...)`, `ctx.add_to_playlist`, `ctx.delete_playlist`); never Auto DJ or
+  history, and at `pin` not even your own.
   Crates the user hid are in the library while your plan or session runs (edit them as
   usual), but out of it while Mixxx runs. Their tracks are left out of every addition to
   another crate (yours included, silently); don't work around that.
@@ -46,13 +48,21 @@ Every mod has `name`, `version`, `owns` (`mods.Owns`) and one of:
   `Owns(crate_prefixes=...)`, never live.
   `Owns(guest_tracks=True)` (one mod at most) adds tracks from another library: `ctx.add_track`,
   and later `ctx.hide_added_track` on those only.
+  Playlists named at run time: `Owns(playlist_prefixes=...)`, then in a session
+  `ctx.add_to_playlist(name, tid)` (appends; creates it on first use) and `ctx.delete_playlist(name, why)`,
+  only on playlists `actions.log` shows this mod created (id and `date_created`, since ids are reused).
 - `session(ctx)`: for read, decide, write, read again. Read via `ctx.con`; write inside
   `with ctx.write():` through `ctx` methods (see `mods.Session` in `cratekeeper/mods.py`).
 - Optional `live(writer, stop)`: runs in a thread while Mixxx runs;
   `writer.set_crate(name, track_ids)`; loop until `stop.is_set()`.
 - Optional `page()`: a PySide6 widget for the dashboard.
-- Optional `performance_hide(con) -> (crate names, playlist names)`: kept out of Mixxx in
-  performance mode, shown in maintenance mode (the user switches on the dashboard).
+- Optional `performance_hide(con) -> (crate names, playlist names)`: of what the mod owns, kept
+  out of Mixxx in performance mode, shown in maintenance mode (the user switches on the
+  dashboard). Names it doesn't own are ignored.
+- Optional `performance_only(con) -> (crate names, playlist names)`: of what the mod owns, the
+  ones for playing only (e.g. a live "~Suggested next"). Shown in Mixxx in both modes; exports
+  must leave them out. An exporting mod reads `host.performance_only(cfg)` ->
+  `{"crates": {id: mod}, "playlists": {id: mod}}` (fine while Mixxx runs) and skips those ids.
 
 Publish it:
 

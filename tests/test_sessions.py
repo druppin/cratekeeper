@@ -316,7 +316,7 @@ class Sessions(unittest.TestCase):
             self.assertEqual((ok, len(warnings)), ([], 2))
         ok, warnings = mods.vet([type("Nothing", (), {"name": "n", "version": "0", "owns": Owns()})()])
         self.assertEqual(ok, [])
-        self.assertIn("neither plan(), session(), live() nor performance_hide()", warnings[0])
+        self.assertIn("neither plan(), session(), live(), performance_hide() nor performance_only()", warnings[0])
 
 
 class RenameCrate(unittest.TestCase):

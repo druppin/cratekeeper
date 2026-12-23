@@ -14,8 +14,10 @@ It has `name`, `version`, `owns` (an Owns), and one of:
   through ctx's methods, each checked against what it owns; any other write is refused by
   SQLite itself. In a dry run every transaction is rolled back and ctx.dry_run is true.
 
-Optional: `performance_hide(con) -> (crate names, playlist names)`: what to keep out of Mixxx
-in performance mode (host.park_hidden); maintenance mode shows everything.
+Optional: `performance_hide(con) -> (crate names, playlist names)`: of what it owns, what to
+keep out of Mixxx in performance mode (host.park_hidden); maintenance mode shows everything.
+Optional: `performance_only(con) -> (crate names, playlist names)`: of the crates and playlists it
+owns, those for playing only, which exports must leave out (host.performance_only).
 
 Before any write, a backup. Removals go to actions.log, and so does every crate Cratekeeper
 creates, with the mod and the crate's id: that line is what later lets the mod delete it. Two mods may not claim the same
@@ -53,6 +55,7 @@ class Owns:
     tracks: bool = False  # may hide or move tracks and edit their cues; one mod at most
     new_cues: bool = False  # may add hot cues to a track that has none, set an intro end or outro start where none is set, and set hot cues' color and label; one mod at most
     crate_tracks: bool = False  # may move cues and write the beatgrid (and lock, never unlock, its BPM) of tracks while they're in a crate it owns; never over a locked BPM; any number of mods
+    playlist_prefixes: frozenset[str] = frozenset()  # make, fill and delete playlists (hidden = 0) whose name starts with one; Mixxx closed only
     guest_tracks: bool = False  # may add tracks (copied from another Mixxx library) and hide the ones it added; one mod at most
     live: bool = False  # asks to set its named crates' tracks while Mixxx runs (live.py); you allow it in config
 
@@ -95,6 +98,7 @@ def load(disabled=()) -> tuple[list, list[str]]:
 def _claims(m) -> list[str]:
     return [f"the name {m.name!r}"] + [f"crate {c!r}" for c in m.owns.crates] + \
            [f"crate prefix {p!r}" for p in m.owns.crate_prefixes] + \
+           [f"playlist prefix {p!r}" for p in m.owns.playlist_prefixes] + \
            (["every unclaimed crate"] if m.owns.other_crates else []) + \
            [f"field {f!r}" for f in m.owns.fields] + (["tracks and cues"] if m.owns.tracks else []) + \
            (["new hot cues, intro/outro and cue colors"] if m.owns.new_cues else []) + \
@@ -121,14 +125,22 @@ def vet(mods: list) -> tuple[list, list[str]]:
                 if b is not a and hit:
                     for n, other in ((a.name, b.name), (b.name, a.name)):
                         why.setdefault(n, []).append(f"crate prefix {p!r} overlaps {hit[0]!r} (mods {n} and {other})")
+    for a in mods:  # playlist prefixes: the same, among themselves
+        for p in a.owns.playlist_prefixes:
+            for b in mods:
+                hit = [q for q in sorted(b.owns.playlist_prefixes) if q != p and (q.startswith(p) or p.startswith(q))]
+                if b is not a and hit:
+                    why.setdefault(a.name, []).append(f"playlist prefix {p!r} overlaps {hit[0]!r} (mod {b.name})")
     for m in mods:
         if "" in m.owns.crate_prefixes:
             why.setdefault(m.name, []).append("claims an empty crate prefix (every crate)")
+        if "" in m.owns.playlist_prefixes:
+            why.setdefault(m.name, []).append("claims an empty playlist prefix (every playlist)")
         bad = m.owns.fields - db.METADATA_FIELDS
         if bad:
             why.setdefault(m.name, []).append(f"claims fields that aren't editable: {sorted(bad)}")
-        if not any(hasattr(m, f) for f in ("plan", "session", "live", "performance_hide")):
-            why.setdefault(m.name, []).append("has neither plan(), session(), live() nor performance_hide()")
+        if not any(hasattr(m, f) for f in ("plan", "session", "live", "performance_hide", "performance_only")):
+            why.setdefault(m.name, []).append("has neither plan(), session(), live(), performance_hide() nor performance_only()")
         if m.owns.live and not m.owns.crates:
             why.setdefault(m.name, []).append("asks for live writes but names no crates")
     return [m for m in mods if m.name not in why], [f"skipped {n}: {'; '.join(r)}" for n, r in sorted(why.items())]
@@ -232,6 +244,43 @@ def track_records(actions_log) -> dict[int, str]:
     return {int(m["id"]): m["mod"] for m in map(_ADDED.match, lines) if m}
 
 
+# "<time> <mod>: create playlist '<name>' (id <n>, created '<date_created>')", "delete playlist
+# '<name>' (id <n>, created '<date_created>', <k> tracks)[: why]", and "cratekeeper: move playlist
+# '<name>' (id <new>, created '<date_created>', was <old>)" when one comes back at a new id.
+# Playlists.id is reused, so a playlist is the mod's only if both id and date_created match.
+_PLAYLIST = re.compile(r"""^\S+ (?P<mod>.+?): (?P<op>create|delete|move) playlist (?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*") """
+                       r"""\(id (?P<id>\d+), created (?P<at>'[^'\\]*')(?:, was (?P<was>\d+)\)$)?""")
+
+
+def playlist_line(op: str, name: str, pid: int, created: str, more: str = "") -> str:
+    return f"{op} playlist {name!r} (id {pid}, created {created!r}{more})"
+
+
+def playlist_records(actions_log) -> set[tuple[str, int, str]]:
+    """(mod, id, date_created) for each playlist actions.log says a mod created and that hasn't
+    been deleted through Cratekeeper since."""
+    try:
+        lines = Path(actions_log).read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return set()
+    out = set()
+    for m in map(_PLAYLIST.match, lines):
+        if m:
+            i, at = int(m["id"]), ast.literal_eval(m["at"])
+            if m["op"] == "move" and m["was"] and m["mod"] == "cratekeeper":  # the mod's playlist, now at a new id
+                out = {(mod, i if (j, d) == (int(m["was"]), at) else j, d) for mod, j, d in out}
+            elif m["op"] != "move":
+                out.add((m["mod"], i, at)) if m["op"] == "create" else out.discard((m["mod"], i, at))
+    return out
+
+
+def owns_list(owns: Owns, kind: str, name: str) -> bool:
+    """Whether `name` (kind "crates" or "playlists") is one the claim names or covers by a prefix."""
+    if kind == "crates":
+        return name in owns.crates or name.startswith(tuple(owns.crate_prefixes))
+    return name.startswith(tuple(owns.playlist_prefixes))
+
+
 def _adopt(con, mods, records: dict, actions_log=None) -> dict:
     """Crates made before creation was logged (Cratekeeper v0.6.0 and older): each existing crate a mod
     claims by exact name, with no record at all, becomes that mod's. Exact claims only: the mod
@@ -264,13 +313,15 @@ class Session:
 
     def __init__(self, con, mod, named_by_others: set[str], when: str, dry_run: bool,
                  db_path: Path, actions_log: Path, prefixed_by_others=(), adopted=None, protected=None,
-                 hidden: Hidden | None = None):
+                 hidden: Hidden | None = None, playlist_levels=None):
         self.con, self.when, self.dry_run, self.db_path = con, when, dry_run, Path(db_path)
         self.done: list[str] = []
         self._mod, self._others, self._actions_log = mod, named_by_others, actions_log
         self._prefixed, self._adopted = tuple(prefixed_by_others), adopted or {}  # adopted: a dry run's, unlogged
         self._protected = protected or {}  # {crate id: (name, level)} of the crates you protected
         self._hidden = hidden or Hidden()
+        self._playlist_levels = playlist_levels or {}  # {playlist id: protection entry} (host.protection()["playlists"])
+        self._made_playlists: set[tuple[int, str]] = set()  # this session's, not yet in actions.log
         self._core = False
         self._in_write = False
         con.set_authorizer(self._authorize)
@@ -357,6 +408,62 @@ class Session:
         self._guard(f"delete crate {crate!r}", "delete_crate", crate)
         cid, n = self._do(f"delete crate {crate!r}", self._may(crate), delete)
         self._pending.append(f"delete crate {crate!r} (id {cid}, {n} tracks)" + (f": {why}" if why else ""))
+
+    def _own_playlist(self, con, what: str, name: str, need: bool) -> tuple[int, str] | None:
+        """(id, date_created) of your playlist `name` (hidden = 0) if this mod made it and may still
+        change it; None if there's none (Refused if `need`). Refused if another made it, or it's
+        locked or pinned."""
+        row = con.execute("SELECT id, date_created, COALESCE(locked, 0) FROM Playlists WHERE name = ? AND hidden = 0",
+                          (name,)).fetchone()
+        if row is None:
+            if need:
+                raise Refused(f"{what}: no such playlist")
+            return None
+        pid, created, locked = row
+        if getattr(self, "_logged_playlists", None) is None:  # read once: a mod may add thousands of tracks
+            self._logged_playlists = {(i, d) for m, i, d in playlist_records(self._actions_log) if m == self._mod.name}
+        if (pid, created) not in self._logged_playlists | self._made_playlists:
+            raise Refused(f"{what}: actions.log doesn't show {self._mod.name} created it (id {pid})")
+        if locked:
+            raise Refused(f"{what}: the playlist is locked in Mixxx")
+        e = self._playlist_levels.get(pid)
+        if e and e.get("date_created") == created and e["level"] == "pin":
+            raise Refused(f"{what}: playlist {name!r} is protected (pin): no mod may change it")
+        return pid, created
+
+    def add_to_playlist(self, name: str, tid: int) -> None:
+        """Append a track to a playlist this mod claims (Owns.playlist_prefixes) and made. The first
+        call for a name no playlist has creates it (logged as "create playlist ... (id N, created D)")."""
+        what = f"track {tid}: add to playlist {name!r}"
+        if tid in self._hidden.tracks:  # left out, not refused: like add_to_crate
+            self.done.append(f"track {tid}: not added to playlist {name!r} (it's in a hidden crate)")
+            return
+
+        def add(con):
+            made = None
+            if (got := self._own_playlist(con, what, name, need=False)) is None:
+                pid = con.execute("INSERT INTO Playlists (name, position, hidden, date_created, date_modified, locked) "
+                                  "VALUES (?, (SELECT COALESCE(MAX(position), 0) + 1 FROM Playlists), 0, "
+                                  "datetime('now'), datetime('now'), 0)", (name,)).lastrowid
+                got = made = (pid, con.execute("SELECT date_created FROM Playlists WHERE id = ?", (pid,)).fetchone()[0])
+            con.execute("INSERT INTO PlaylistTracks (playlist_id, track_id, position, pl_datetime_added) VALUES (?, ?, "
+                        "(SELECT COALESCE(MAX(position), 0) + 1 FROM PlaylistTracks WHERE playlist_id = ?), datetime('now'))",
+                        (got[0], tid, got[0]))
+            return made
+        if made := self._do(what, owns_list(self._mod.owns, "playlists", name), add):
+            self._made_playlists.add(made)
+            self._pending.append(playlist_line("create", name, *made))
+
+    def delete_playlist(self, name: str, why: str = "") -> None:
+        """Delete a playlist this mod claims and made (actions.log says so), with its track list."""
+        def delete(con):
+            pid, created = self._own_playlist(con, f"delete playlist {name!r}", name, need=True)
+            n = con.execute("DELETE FROM PlaylistTracks WHERE playlist_id = ?", (pid,)).rowcount
+            con.execute("DELETE FROM Playlists WHERE id = ?", (pid,))
+            return pid, created, n
+        pid, created, n = self._do(f"delete playlist {name!r}", owns_list(self._mod.owns, "playlists", name), delete)
+        self._made_playlists.discard((pid, created))
+        self._pending.append(playlist_line("delete", name, pid, created, f", {n} tracks") + (f": {why}" if why else ""))
 
     def may_write_crate(self, crate: str) -> bool:
         """Whether this mod may change `crate`: its own claim, and no other mod's name or prefix.
@@ -507,12 +614,13 @@ class Session:
 
 def run(db_path: str | Path, mods: list, backup_dir: str | Path, actions_log: str | Path,
         dry_run: bool = True, when: str = "before", keep: int = 20,
-        protected=None, hidden: Hidden | None = None) -> tuple[dict[str, list[str]], list[str]]:
+        protected=None, hidden: Hidden | None = None, playlist_levels=None) -> tuple[dict[str, list[str]], list[str]]:
     """Run every mod that passes vet(): plan mods first (each checked, then one transaction
     each), then session mods. A mod that fails or strays is skipped; earlier mods keep what
     they wrote. Unless dry_run, back up first. `protected`: {crate id: protection level}
     (host.protected(); lists.LEVELS); hiding a track keeps it in crates at keep or above.
-    `hidden`: crates you hid; their tracks are left out of every addition. Returns ({mod name: what it changed, as
+    `hidden`: crates you hid; their tracks are left out of every addition. `playlist_levels`:
+    {playlist id: protection entry} (host.protection()["playlists"]). Returns ({mod name: what it changed, as
     text}, warnings about skipped mods)."""
     mods, warnings = vet(mods)
     protected, hidden = protected or {}, hidden or Hidden()
@@ -546,7 +654,7 @@ def run(db_path: str | Path, mods: list, backup_dir: str | Path, actions_log: st
     if dry_run or not (any(planned.values()) or sessions):
         if dry_run:
             out.update(_run_sessions(db_path, sessions, others, prefixed, when, True, actions_log, warnings, adopted,
-                                     guarded, hidden))
+                                     guarded, hidden, playlist_levels))
         return out, warnings
     db.backup_kept(db_path, backup_dir, f"{when}-mods", keep)
     with closing(db.connect(db_path, write=True)) as con:
@@ -558,18 +666,18 @@ def run(db_path: str | Path, mods: list, backup_dir: str | Path, actions_log: st
             for line in lines:  # after the commit: what's logged happened
                 log_action(actions_log, name, line)
     out.update(_run_sessions(db_path, sessions, others, prefixed, when, False, actions_log, warnings, None, guarded,
-                             hidden))
+                             hidden, playlist_levels))
     return out, warnings
 
 
 def _run_sessions(db_path, sessions, others, prefixed, when, dry_run, actions_log, warnings,
-                  adopted=None, guarded=None, hidden=None) -> dict[str, list[str]]:
+                  adopted=None, guarded=None, hidden=None, playlist_levels=None) -> dict[str, list[str]]:
     out = {}
     for m in sessions:
         try:
             with closing(db.connect(db_path, write=True)) as con:
                 ctx = Session(con, m, others[m.name], when, dry_run, db_path, actions_log, prefixed[m.name], adopted,
-                              guarded, hidden)
+                              guarded, hidden, playlist_levels)
                 try:
                     m.session(ctx)
                 finally:
