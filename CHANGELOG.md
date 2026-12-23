@@ -5,7 +5,7 @@
 - **Mods can add tracks from another Mixxx library:** `Owns(guest_tracks=True)` (one mod at most)
   with `ctx.add_track(path, row, cues)`, `ctx.hide_added_track(tid, why)` and `ctx.added_tracks()`.
   Each addition is logged to `actions.log`, and only tracks it shows the mod added can be hidden by
-  it. For cratekeeper-b2b. Still to check on a running Mixxx 2.5.6 before release.
+  it. For cratekeeper-b2b. Checked on Mixxx 2.5.6 (README, Verified facts).
 
 ## 0.15.1 (2026-12-17)
 

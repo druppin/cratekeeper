@@ -247,8 +247,7 @@ library columns `db.track_columns(con)` names (every column but the id, file, hi
 and play history) and `cues` dicts of `db.CUE_COLUMNS`. A file another track holds is refused. Each
 addition is logged as `add track '<path>' (id N)`; that record is what lets the mod hide the track
 later (`ctx.hide_added_track(tid, why)`, like `remove_track`) and add it again at the same path (the
-same row comes back). `ctx.added_tracks()` lists them. **Not yet checked on a running Mixxx 2.5.6**
-(see Verified facts); until it is, try it on a copied profile.
+same row comes back). `ctx.added_tracks()` lists them. Checked on Mixxx 2.5.6 (see Verified facts).
 
 A mod can also offer a dashboard page: an optional `page()` method returning a PySide6 widget.
 
@@ -300,10 +299,12 @@ the mod's to change (for showing what it may rename or edit).
   BeatGrid-2.0: field 1 the BPM message, field 2 the first beat. BeatMap-1.0: field 1
   repeated, one beat each. A beat's field 1 is its position in frames (int32).
 
-- **Tracks added from outside** (NOT YET VERIFIED, 2026-12-12): `db.add_track` writes a
-  `track_locations` row (fs_deleted 0, needs_verification 0) and a `library` row copied from another
-  2.5.6 library. To check on a copied profile: Mixxx shows and plays such a track from outside its
-  music folders, keeps its cues and grid, and doesn't mark it missing or rewrite it at startup.
+- **Tracks added from outside** (2026-12-23, dev launch of Mixxx 2.5.6, cratekeeper-b2b with a USB
+  stick): `db.add_track` writes a `track_locations` row (fs_deleted 0, needs_verification 0) and a
+  `library` row copied from another 2.5.6 library. Mixxx shows and plays such a track from the stick,
+  outside its music folders, with its cues and beatgrid, and doesn't mark it missing at startup.
+  It makes the waveforms itself (`track_analysis` rows) when the track is played; they're kept while
+  the track is hidden and reused when it comes back.
 
 ## License
 
