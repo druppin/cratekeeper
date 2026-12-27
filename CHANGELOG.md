@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.1 (2026-12-26)
+
+- **Linux installer:** each release now has an `install.sh` that does steps 1 to 3 of
+  `docs/SETUP.md`: uv, the environment, and the menu entries for Mixxx and the dashboard. It leaves
+  an environment or menu entry you already have as it is.
+
 ## 0.16.0 (2026-12-23)
 
 - **Changed: `performance_hide` counts only crates and playlists the mod owns** (crates it names or

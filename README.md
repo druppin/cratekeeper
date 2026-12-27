@@ -26,9 +26,15 @@ uses. Any other version can be read but never written (see "What the core promis
 
 ## Install
 
-**Using mods with Mixxx?** Follow [`docs/SETUP.md`](docs/SETUP.md): it sets up Cratekeeper,
-menu entries, mods and one-button updates. What follows is the plain install, for mod authors
-and scripts.
+**Using mods with Mixxx?** On Linux, open Mixxx once, close it, then run:
+
+```
+curl -LsSf https://github.com/druppin/cratekeeper/releases/latest/download/install.sh | sh
+```
+
+It sets up Cratekeeper, its menu entries and one-button updates; [`docs/SETUP.md`](docs/SETUP.md)
+has the details, the same steps by hand, and how to add mods. What follows is the plain install,
+for mod authors and scripts.
 
 ```
 pip install "cratekeeper[gui] @ git+https://github.com/druppin/cratekeeper@v0.16.0"

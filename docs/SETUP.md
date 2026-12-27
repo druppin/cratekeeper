@@ -2,7 +2,7 @@
 
 This guide gets you from nothing to a working setup: Mixxx starts through Cratekeeper from your
 normal menu, the dashboard has its own menu entry, and mods and Cratekeeper update from the
-dashboard with one button. It takes about ten minutes.
+dashboard with one button.
 
 **You need:**
 
@@ -15,6 +15,18 @@ dashboard with one button. It takes about ten minutes.
   ```sh
   curl -LsSf https://astral.sh/uv/install.sh | sh
   ```
+
+## Quick install
+
+With Mixxx closed:
+
+```sh
+curl -LsSf https://github.com/druppin/cratekeeper/releases/latest/download/install.sh | sh
+```
+
+It does steps 1 to 3 below, installing uv if you don't have it, and needs no root. An environment
+or menu entry you already have is left as it is, so it's safe to run again. Then go to
+[step 4](#4-add-a-mod). To do it by hand instead, carry on here (about ten minutes).
 
 ## 1. Make a home for Cratekeeper
 
