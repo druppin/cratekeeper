@@ -37,7 +37,7 @@ has the details, the same steps by hand, and how to add mods. What follows is th
 for mod authors and scripts.
 
 ```
-pip install "cratekeeper[gui] @ git+https://github.com/druppin/cratekeeper@v0.16.0"
+pip install "cratekeeper[gui] @ git+https://github.com/druppin/cratekeeper@v0.16.1"
 ```
 
 Drop `[gui]` if you don't need the dashboard (it pulls in PySide6). Mods pin a tag the same
