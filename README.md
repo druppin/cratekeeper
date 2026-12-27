@@ -28,12 +28,18 @@ uses. Any other version can be read but never written (see "What the core promis
 
 ## Install
 
-**Using mods with Mixxx?** Follow [`docs/SETUP.md`](docs/SETUP.md): it sets up Cratekeeper,
-menu entries, mods and one-button updates. What follows is the plain install, for mod authors
-and scripts.
+**Using mods with Mixxx?** On Linux, open Mixxx once, close it, then run:
 
 ```
-pip install "cratekeeper[gui] @ git+https://github.com/druppin/cratekeeper@v0.13.0"
+curl -LsSf https://github.com/druppin/cratekeeper/releases/latest/download/install.sh | sh
+```
+
+It sets up Cratekeeper, its menu entries and one-button updates; [`docs/SETUP.md`](docs/SETUP.md)
+has the details, the same steps by hand, and how to add mods. What follows is the plain install,
+for mod authors and scripts.
+
+```
+pip install "cratekeeper[gui] @ git+https://github.com/druppin/cratekeeper@v0.16.1"
 ```
 
 Drop `[gui]` if you don't need the dashboard (it pulls in PySide6). Mods pin a tag the same
@@ -152,7 +158,7 @@ Nothing goes in the core that isn't one of these.
    your hidden crates' tracks count for additions again. A switch takes effect at the next
    pass, when Mixxx next opens or closes. Kept in `<state_dir>/mode.json`.
 
-   Playlists get off, restore or pin (mods can't touch playlists). Anything unprotected that
+   Playlists get off, restore or pin (mods touch only playlists they made, and at pin not those). Anything unprotected that
    gets deleted waits under "Deleted" on its tab for 30 days: Restore or Let go. How: a
    snapshot of crates and playlists after each mod pass (`<state_dir>/lists.json`), compared
    before the next pass, so a mod's own `delete_crate` never looks like a deletion. Auto DJ
@@ -204,9 +210,21 @@ transaction, and logs removals to `actions.log`. Change kinds: `add_to_crate`,
 
 **Hiding in performance mode.** An optional `performance_hide(con) -> (crate names, playlist
 names)` (read-only `con`, called at the end of each pass) names crates and playlists to keep out
-of Mixxx in performance mode; maintenance mode shows them. Nothing to claim: hiding is undone by a
-switch of mode, and mods still see and edit them during each pass. A live mod's own crates are
-never hidden. Names that match nothing are ignored.
+of Mixxx in performance mode; maintenance mode shows them. Only ones the mod owns count: crates
+it names or covers by a prefix, playlists under its `playlist_prefixes`; other names are
+ignored, so no mod can hide your own crates. Mods still see and edit them during each pass. A
+live mod's own crates are never hidden. Names that match nothing are ignored.
+
+**Performance-only crates and playlists.** An optional `performance_only(con) -> (crate names,
+playlist names)` names crates and playlists that are for playing only and must never leave this
+computer (suggest-next's live "~Suggested next"). Only ones the mod owns count: crates it names
+or covers by a prefix, playlists under its `playlist_prefixes`. Mixxx shows them in both modes;
+exporting counts as leaving, so an exporting mod (cratekeeper-b2b, rekordbox-export) leaves them
+out in either mode. They're recorded at the end of each pass and again at launch, once live crates
+exist, in `<state_dir>/performance_only.json`; `host.performance_only(cfg)` returns
+`{"crates": {id: mod}, "playlists": {id: mod}}` and may be read while Mixxx runs. A damaged file
+raises, so an export stops rather than take them along. A playlist id the user's own playlist
+took over meanwhile is left out of an export too: the safe side.
 
 **Deleting crates.** `Change("delete_crate", crate="~Suggested next from House")` (or
 `ctx.delete_crate(name, why)` in a session) deletes a crate and its track list, in one
@@ -218,6 +236,21 @@ Crates made before Cratekeeper v0.7.0 have no creation line; at the first run, e
 crate a mod claims by exact name is recorded as that mod's (`adopt crate ... (id N)`, once).
 Exact claims only: the mod could already empty such a crate. A crate matched only by a prefix
 is never adopted; delete those by hand in Mixxx.
+
+**Making playlists.** `Owns(playlist_prefixes=frozenset({"B2B · "}))` lets a session mod make
+playlists whose names start with a prefix, fill them in order and delete them, while Mixxx is
+closed: `ctx.add_to_playlist(name, tid)` appends the track (a playlist may hold one twice). If
+no playlist of yours (`hidden = 0`) has that name, it creates one, placed after every other
+playlist, logged as `create playlist '<name>' (id N, created '<date_created>')`. Both id and
+`date_created` are the record, since `Playlists.id` is reused. Only a playlist that record shows
+this mod made can be added to or deleted (`ctx.delete_playlist(name, why)`, logged as a removal),
+so one you made by hand under the prefix is refused. So is one that's locked in Mixxx or
+protected at pin. Tracks in a crate you hid are left out, as for crates. Auto DJ and history
+playlists are never touched. Prefixes that overlap another mod's are a conflict (both skipped).
+A mod playlist that comes back at a new id (parked by `performance_hide`, or deleted and put
+back, after Mixxx gave its id to another) stays the mod's: Cratekeeper logs
+`cratekeeper: move playlist '<name>' (id <new>, created '<date_created>', was <old>)`, and the
+record follows it.
 
 For crates whose names you don't know in advance, claim a prefix:
 `Owns(crate_prefixes=frozenset({"~Suggested next from "}))` covers every crate whose name
@@ -243,6 +276,14 @@ intro/outro (`ctx.set_cue_position`, `ctx.set_cue_length`), write their beatgrid
 unlocking one: a grid you locked stays yours. It isn't exclusive, so it runs beside the one mod
 with `tracks=True` (which may do all of this on any track, and hide or move tracks).
 
+`Owns(guest_tracks=True)` (one mod at most, 2026-12-12: cratekeeper-b2b) lets a session mod add
+tracks copied from another Mixxx 2.5.6 library: `ctx.add_track(path, row, cues)`, with `row` the
+library columns `db.track_columns(con)` names (every column but the id, file, hidden flag, date added
+and play history) and `cues` dicts of `db.CUE_COLUMNS`. A file another track holds is refused. Each
+addition is logged as `add track '<path>' (id N)`; that record is what lets the mod hide the track
+later (`ctx.hide_added_track(tid, why)`, like `remove_track`) and add it again at the same path (the
+same row comes back). `ctx.added_tracks()` lists them. Checked on Mixxx 2.5.6 (see Verified facts).
+
 A mod can also offer a dashboard page: an optional `page()` method returning a PySide6 widget.
 
 A mod that should update its crates while Mixxx runs (like "Suggested next") sets
@@ -257,9 +298,11 @@ session mod: instead of `plan(con)` it has `session(ctx)` (`mods.Session`). It r
 `ctx.con` and writes inside `with ctx.write():` (one transaction each) through `ctx`'s methods,
 each checked against what the mod owns: crate membership (`add_to_crate`, `remove_from_crate`,
 `empty_crate`), `rename_crate(old, new)` (both names yours; refused if taken, locked in Mixxx, or protected at
-keep or above; protection follows the crate), `update_metadata`, `remove_track`, `move_track`, `swap_locations`, cues
+keep or above; protection follows the crate), `update_metadata`, `remove_track`, `add_hidden(path)` (a hidden row for a file no track holds, so a
+rescan leaves it out), `move_track`, `swap_locations`, cues
 (`copy_hot_cues`, `set_cue_position`, `set_cue_length`, `add_hot_cues`, `set_intro_end`, `set_outro_start`,
-`set_cue_look`), the beatgrid (`set_beats`, `set_bpm`) and `set_bpm_lock`. Plan mods run first, then session mods. To test one, use
+`set_cue_look`), the beatgrid (`set_beats`, `set_bpm`), `set_bpm_lock`, and its own playlists
+(`add_to_playlist`, `delete_playlist`). Plan mods run first, then session mods. To test one, use
 `cratekeeper.testing.session()`: a real guarded `Session` on a throwaway database. `ctx.may_write_crate(name)` says whether a crate is
 the mod's to change (for showing what it may rename or edit).
 
@@ -282,6 +325,14 @@ the mod's to change (for showing what it may rename or edit).
   playlist apart from a later one that reused its id (`Playlists.id` has no AUTOINCREMENT).
   `mixxx.cfg` has `history_min_tracks_to_keep`: Mixxx prunes short history playlists itself.
   `crates.id` is AUTOINCREMENT (`sqlite_sequence` row `crates`), so crate ids are never reused.
+- **A playlist a mod makes** (2026-12-23, dev launch of Mixxx 2.5.6, `~/mixxx-dev`):
+  `ctx.add_to_playlist` wrote `Playlists` (hidden 0, position max + 1, `date_created` and
+  `date_modified` from SQLite's `datetime('now')`, UTC like Mixxx's own, locked 0) and
+  `PlaylistTracks` positions 1..n. Mixxx showed it in the sidebar with its tracks in that
+  order, and after Mixxx opened and closed every row was unchanged (Mixxx left `date_modified`
+  as it was). Mixxx's own playlists there have position = id and `date_created` in the same
+  `YYYY-MM-DD HH:MM:SS` form. Mixxx also keeps a `historyPlaceholder` playlist (`hidden = -1`)
+  while it runs; it was gone after close, and its id was free to reuse.
 - **`crates.show` does nothing** (2026-11-29, dev launch of Mixxx 2.5.6): a crate with
   `show = 0` still appears in the sidebar, and Mixxx leaves the value as it is on close.
 - **Cue positions** are samples across all channels (a stereo frame is 2), and can be
@@ -291,6 +342,13 @@ the mod's to change (for showing what it may rename or edit).
 - **Beatgrid** (2026-11-19): `library.beats` is a protobuf (Mixxx's `beats.proto`).
   BeatGrid-2.0: field 1 the BPM message, field 2 the first beat. BeatMap-1.0: field 1
   repeated, one beat each. A beat's field 1 is its position in frames (int32).
+
+- **Tracks added from outside** (2026-12-23, dev launch of Mixxx 2.5.6, cratekeeper-b2b with a USB
+  stick): `db.add_track` writes a `track_locations` row (fs_deleted 0, needs_verification 0) and a
+  `library` row copied from another 2.5.6 library. Mixxx shows and plays such a track from the stick,
+  outside its music folders, with its cues and beatgrid, and doesn't mark it missing at startup.
+  It makes the waveforms itself (`track_analysis` rows) when the track is played; they're kept while
+  the track is hidden and reused when it comes back.
 
 ## License
 

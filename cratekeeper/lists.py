@@ -9,7 +9,7 @@ Levels, each including the ones before it:
   freeze   mods may not change it at all
   pin      its track list as it was when you pinned it is put back each time, even tracks you
            removed in Mixxx yourself (and tracks added are taken out). Lower the level to change it.
-Playlists: mods can't touch them, so only off, restore and pin apply.
+Playlists: only off, restore and pin apply; mods touch only playlists they made, and at pin not those.
 
 Snapshots (crates, crate_tracks, and playlists with hidden = 0: not Auto DJ, 1, nor history, 2,
 which Mixxx prunes itself) are taken after each mod pass; deletions are looked for before the

@@ -10,6 +10,56 @@
 - **macOS: Mixxx is started with `open -W -a Mixxx`** by default (`mixxx` isn't on PATH there);
   `-W` waits until it quits, so mods still run after it closes.
 
+## 0.16.1 (2026-12-26)
+
+- **Linux installer:** each release now has an `install.sh` that does steps 1 to 3 of
+  `docs/SETUP.md`: uv, the environment, and the menu entries for Mixxx and the dashboard. It leaves
+  an environment or menu entry you already have as it is.
+
+## 0.16.0 (2026-12-23)
+
+- **Changed: `performance_hide` counts only crates and playlists the mod owns** (crates it names or
+  covers by a prefix, playlists under its `playlist_prefixes`). Before, a mod could hide any crate
+  or playlist by name, yours included. cratekeeper-cue-guess hides only its own review crates, so
+  it's unaffected.
+
+- **Mods can add tracks from another Mixxx library:** `Owns(guest_tracks=True)` (one mod at most)
+  with `ctx.add_track(path, row, cues)`, `ctx.hide_added_track(tid, why)` and `ctx.added_tracks()`.
+  Each addition is logged to `actions.log`, and only tracks it shows the mod added can be hidden by
+  it. For cratekeeper-b2b. Checked on Mixxx 2.5.6 (README, Verified facts).
+- **Mods can make playlists:** `Owns(playlist_prefixes=...)` with `ctx.add_to_playlist(name, tid)`
+  (appends in order; creates the playlist on first use, logged as `create playlist ... (id N,
+  created D)`) and `ctx.delete_playlist(name, why)`, only on playlists `actions.log` shows the mod
+  made (by id and `date_created`, since playlist ids are reused). Locked and pinned playlists are
+  refused; Auto DJ and history are never touched. One that comes back at a new id (hidden, or put
+  back after a deletion) stays the mod's: `cratekeeper: move playlist ...` in `actions.log`. For
+  cratekeeper-b2b to import a guest's playlists.
+- **Performance-only crates and playlists:** an optional mod method `performance_only(con) ->
+  (crate names, playlist names)`, limited to what the mod owns, names ones that must never leave
+  this computer. Mixxx still shows them in both modes; `host.performance_only(cfg)` gives
+  `{"crates": {id: mod}, "playlists": {id: mod}}`, recorded each pass and at launch, for exports to
+  leave out.
+
+## 0.15.1 (2026-12-17)
+
+- **Fix: the dashboard lagged.** `db.hot_cue_counts` scanned every cue once per track (Mixxx has no
+  index on `cues.track_id`): 1.5 s on a 2,000-track library. cratekeeper-cue-guess's page calls it
+  twice every 5 s, so the window spent most of its time blocked. It's one grouped query now (7 ms),
+  with the same results.
+
+## 0.15.0 (2026-12-15)
+
+- **`ctx.add_hidden(path)`** (`Owns(tracks=True)`): gives a file no track holds a hidden library row
+  before Mixxx's startup rescan would add it as a visible one (cratesync's `_quarantine/`). Logged to
+  `actions.log`.
+
+## 0.14.0 (2026-12-15)
+
+- **Clearing a track's cues:** `ctx.clear_cues(tid, why)` (needs `Owns(tracks=True)`) removes the
+  track's hot cues, its intro end and its outro start, for a file that is now another mix (cratesync's
+  kept extended versions), so cue-guess can guess it afresh. The main cue and loops stay. It's logged
+  to actions.log as a destructive change; the launch's backup still has the old cues.
+
 ## 0.13.0 (2026-12-14)
 
 - **A narrower permission for working on a crate's tracks:** `Owns(crate_tracks=True)` lets a mod move
