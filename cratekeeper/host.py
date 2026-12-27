@@ -617,9 +617,14 @@ def read_progress(path: Path) -> dict | None:
         state = json.loads(path.read_text())
     except (OSError, ValueError):
         return None
-    # shortcut: the liveness check is Linux-only; elsewhere a killed launcher's file shows until the next launch.
-    if os.name != "nt" and not Path(f"/proc/{state.get('pid')}").exists():
-        return None
+    # shortcut: no liveness check on Windows (os.kill would end the process); a killed launcher's file shows until the next launch.
+    if os.name != "nt":
+        try:
+            os.kill(state["pid"], 0)  # signal 0 only asks whether it exists; macOS has no /proc
+        except PermissionError:
+            pass  # it exists, as another user
+        except (KeyError, TypeError, OSError):
+            return None
     return state
 
 

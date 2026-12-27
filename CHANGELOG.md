@@ -9,6 +9,8 @@
   that, `~/Library/Application Support/Mixxx/` (from Mixxx 2.5's source; still to check on a Mac).
 - **macOS: Mixxx is started with `open -W -a Mixxx`** by default (`mixxx` isn't on PATH there);
   `-W` waits until it quits, so mods still run after it closes.
+- **macOS: a launch in progress is noticed** by the dashboard and by updates; that check read
+  `/proc` too.
 
 ## 0.16.1 (2026-12-26)
 

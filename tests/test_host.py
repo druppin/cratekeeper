@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import os
 import signal
 import subprocess
@@ -67,6 +68,15 @@ class Host(unittest.TestCase):
             plain.touch()
             self.assertEqual(host.default_db(), host.MAC_DBS[1])
             self.assertEqual(host.default_cmd(), "open -W -a Mixxx")
+
+    @unittest.skipIf(os.name == "nt", "no liveness check on Windows")
+    def test_progress_of_a_dead_launcher_is_ignored(self):
+        path = self.tmp / "progress.json"
+        dead = subprocess.Popen(["true"])
+        dead.wait()
+        for pid, alive in ((os.getpid(), True), (dead.pid, False), (None, False)):
+            path.write_text(json.dumps({"pid": pid, "step": 1}))
+            self.assertEqual(host.read_progress(path) is not None, alive, pid)
 
     def test_launch_applies_before_and_after_mixxx(self):
         seen, steps = [], []
