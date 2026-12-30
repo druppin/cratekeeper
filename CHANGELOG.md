@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.16.2 (2026-12-29)
+
+- **Mixxx 2.6.1 is supported**, beside 2.5.6. It uses the same database schema (39), so a library
+  works with either. Checked against 2.6.1's source and by running it on a test library (README,
+  Verified facts).
+- **Corrected for mod authors: cue positions are 2 samples per frame, whatever the file's channels.**
+  The docs said "across all channels", which is wrong for mono files and for 2.6's stem files. A mod
+  that multiplies by `db.audio_format`'s channels should use 2.
+
 ## 0.16.1 (2026-12-26)
 
 - **Linux installer:** each release now has an `install.sh` that does steps 1 to 3 of

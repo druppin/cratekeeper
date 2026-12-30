@@ -4,7 +4,7 @@
 # Safe to run again: an environment or menu entry that's already there is left as it is.
 set -eu
 
-version=v0.16.1  # scripts/release.sh bumps this
+version=v0.16.2  # scripts/release.sh bumps this
 
 die() { echo "install: $*" >&2; exit 1; }
 
