@@ -16,6 +16,7 @@ from cratekeeper.testing import make_db
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
     from PySide6.QtWidgets import QApplication, QLabel
+    from shiboken6 import delete
 except ImportError:
     QApplication = None
 
@@ -28,6 +29,13 @@ class FakeMod:
 
     def plan(self, con):
         return self.changes
+
+
+def free(*widgets):
+    """Free a test's widgets while Qt runs. Their callbacks keep them alive otherwise, and at exit
+    PySide frees what's left in any order, which sometimes crashed after the tests had passed."""
+    for w in widgets:
+        delete(w)
 
 
 class Host(unittest.TestCase):
@@ -248,9 +256,7 @@ class Host(unittest.TestCase):
         crates.gone.setCurrentRow(0)
         crates.act(host.let_go)
         self.assertEqual([e["data"]["name"] for e in host.deleted(self.cfg)], ["Old set"])
-        for tab in (crates, playlists):
-            tab.close()
-        app.processEvents()
+        free(crates, playlists)
 
     @unittest.skipIf(QApplication is None, "needs PySide6 (uv sync, dev group)")
     def test_switch_says_what_it_did(self):
@@ -292,8 +298,7 @@ class Host(unittest.TestCase):
         progress._write()
         p.refresh()
         self.assertTrue(p.isHidden())
-        p.close()
-        app.processEvents()
+        free(p)
 
     @unittest.skipIf(QApplication is None, "needs PySide6 (uv sync, dev group)")
     def test_dashboard_installs_a_mod_by_repo(self):
@@ -311,8 +316,7 @@ class Host(unittest.TestCase):
         add.assert_called_once_with(self.cfg, env, "someone/new-mod")
         self.assertEqual(u.repo.text(), "")
         self.assertIn("done", u.status.text())
-        u.close()
-        app.processEvents()
+        free(u)
 
     @unittest.skipIf(QApplication is None, "needs PySide6 (uv sync, dev group)")
     def test_home_tab_rows_and_status(self):
@@ -360,8 +364,7 @@ class Host(unittest.TestCase):
         self.assertIn("1 crate", home)
         self.assertIn("skipped x: test", home)  # not about an installed mod: shown under the list
         self.assertIn("failed to open", w.widget(4).text())
-        w.close()
-        app.processEvents()
+        free(w)
 
 
 if __name__ == "__main__":

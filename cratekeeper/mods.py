@@ -583,7 +583,7 @@ class Session:
 
     def add_track(self, path: str, row: dict, cues=()) -> int:
         """Add the file at `path` with the library columns `row` (db.track_columns) and `cues`
-        (db.CUE_COLUMNS), as another Mixxx 2.5.6 library holds them. Needs Owns(guest_tracks=True).
+        (db.CUE_COLUMNS), as another Mixxx 2.5.6 or 2.6.1 library holds them. Needs Owns(guest_tracks=True).
         A hidden track this mod added at that path comes back instead; any other track there is
         refused. Logged as "add track '<path>' (id N)": that line lets the mod hide it later."""
         path, what = str(path), f"add track {str(path)!r}"

@@ -1,4 +1,4 @@
--- Schema of a Mixxx 2.5.6 mixxxdb.sqlite (schema version 39), copied 2026-11-08 from the
+-- Schema of a Mixxx 2.5.6 mixxxdb.sqlite (schema version 39, the same in 2.6.1), copied 2026-11-08 from the
 -- Oct 21 copy. Schema plus its one settings row, the version (2026-11-13, harness step 2). Tests build a throwaway DB from it.
 CREATE TABLE settings (
         name TEXT UNIQUE NOT NULL,

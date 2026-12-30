@@ -17,7 +17,7 @@ Cratekeeper, which refuses anything outside what a mod claims.
 - **Never write while Mixxx runs.** Cratekeeper enforces this. The only exception is a live
   mod (`Owns(live=True)`, allowed in the user's config), and it may only set which tracks
   are in its own named crates.
-- **Mixxx 2.5.6 only (schema 39).** `cratekeeper/schema_39.sql` is the schema. Don't
+- **Mixxx 2.5.6 and 2.6.1 only (schema 39).** `cratekeeper/schema_39.sql` is the schema. Don't
   guess column names or meanings from other Mixxx versions or from memory; check that file
   and the "Verified facts" section of README.md.
 - **Crates the user protects are off limits**, whatever you claim (README, promise 8): at
@@ -73,8 +73,8 @@ my-mod = "my_package:mod"
 
 ## Units that trip people up
 
-- Cue positions and lengths are **samples across all channels** (stereo frame = 2 samples)
-  and may be fractional.
+- Cue positions and lengths are **2 samples per frame, whatever the file's channels** (mono and
+  8-channel stem files too) and may be fractional. Never multiply by `library.channels`.
 - Beat positions in `library.beats` are **frames**.
 - Intro/outro cue encoding is spelled out in README.md ("Writing a mod"). Use
   `ctx.set_intro_end` / `ctx.set_outro_start` rather than writing cue rows.
@@ -114,7 +114,7 @@ table or column it touches.
 - Tests: `uv run python -m unittest discover tests`; they must pass.
 - Release with `scripts/release.sh X.Y.Z "title"` after writing its CHANGELOG.md section: it bumps the
   version the docs pin, tags, pushes and makes the GitHub Release.
-- Every Mixxx fact in the code must be verified on Mixxx 2.5.6 (source or a real library) and
+- Every Mixxx fact in the code must be verified on Mixxx 2.5.6 and 2.6.1 (source or a real library) and
   recorded in README.md's "Verified facts", with the date.
 - Keep the eight promises in README.md ("What the core promises"); nothing else goes in the core.
 - Platform: Linux only so far. macOS and Windows testing is still in progress.

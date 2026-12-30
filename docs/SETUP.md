@@ -7,7 +7,7 @@ dashboard with one button.
 **You need:**
 
 - Linux. macOS and Windows aren't supported yet (see the README).
-- Mixxx 2.5.6, installed from your distribution's packages. This guide hasn't been tried with
+- Mixxx 2.5.6 or 2.6.1, installed from your distribution's packages. This guide hasn't been tried with
   the Flatpak or a self-built Mixxx.
 - To have opened Mixxx at least once, so your library (`~/.mixxx/mixxxdb.sqlite`) exists.
 - [uv](https://docs.astral.sh/uv/), which installs Python and everything else for you:

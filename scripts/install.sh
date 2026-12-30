@@ -17,7 +17,7 @@ main() {
     [ "$(uname -s)" = Linux ] || die "Linux only so far; see the README"
     [ "$(id -u)" != 0 ] || die "run this as yourself, not root"
     command -v curl >/dev/null || die "curl is needed"
-    [ -f "$system_entry" ] || die "no $system_entry: install Mixxx 2.5.6 from your distribution's packages first (or set MIXXX_DESKTOP to its .desktop file)"
+    [ -f "$system_entry" ] || die "no $system_entry: install Mixxx 2.5.6 or 2.6.1 from your distribution's packages first (or set MIXXX_DESKTOP to its .desktop file)"
     [ -f "$HOME/.mixxx/mixxxdb.sqlite" ] || die "no Mixxx library yet: open Mixxx once, close it, and run this again"
     if pgrep -x mixxx >/dev/null; then die "close Mixxx first"; fi
 

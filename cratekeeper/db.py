@@ -1,5 +1,5 @@
 """The only code that touches mixxxdb.sqlite. Schema facts were checked against Mixxx 2.5.6
-(its source and a real library) and are listed in this repo's README; nothing here is from
+(its source and a real library) and 2.6.1 (its source and a test library), and are listed in this repo's README; nothing here is from
 memory of Mixxx.
 
 Paths are absolute, as Mixxx stores them in track_locations.location.
@@ -12,7 +12,7 @@ import struct
 import subprocess
 from pathlib import Path
 
-VERIFIED_SCHEMAS = {"39"}  # Mixxx 2.5.6; add a version only after checking its schema
+VERIFIED_SCHEMAS = {"39"}  # Mixxx 2.5.6 and 2.6.1; add a version only after checking its schema
 
 
 class MixxxRunning(RuntimeError):
@@ -145,14 +145,15 @@ def hot_cue_counts(con) -> dict[int, int]:
 
 
 def hot_cues(con, tid: int) -> list[tuple[int, float]]:
-    """[(cue id, position)] of a track's hot cues. Positions are samples across all
-    channels (checked on Mixxx 2.5.6) and can be fractional."""
+    """[(cue id, position)] of a track's hot cues. Positions are 2 samples per
+    frame whatever the file's channels (README, Verified facts) and can be fractional."""
     rows = con.execute("SELECT id, position FROM cues WHERE track_id = ? AND hotcue >= 0 ORDER BY hotcue", (tid,))
     return [tuple(r) for r in rows]  # tuples: sqlite3.Row never equals a tuple
 
 
 def audio_format(con, tid: int) -> tuple[int | None, int | None]:
-    """(samplerate, channels) Mixxx has stored for the track."""
+    """(samplerate, channels) Mixxx has stored for the track. The channels are the file's (1 for mono,
+    8 for a stem file), not the cue positions' unit: that is always 2 samples per frame."""
     row = con.execute("SELECT samplerate, channels FROM library WHERE id = ?", (tid,)).fetchone()
     return tuple(row) if row else (None, None)
 
@@ -250,7 +251,7 @@ def set_cue_position(con, cue_id: int, position: float) -> None:
 
 
 def set_cue_length(con, cue_id: int, length: float) -> None:
-    """A cue's length, in samples across all channels like its position (intro, outro, loop)."""
+    """A cue's length, 2 samples per frame like its position (intro, outro, loop)."""
     con.execute("UPDATE cues SET length = ? WHERE id = ?", (length, cue_id))
 
 
@@ -355,7 +356,7 @@ def set_bpm(con, tid: int, bpm: float) -> None:
 
 def add_hot_cues(con, tid: int, cues: list[tuple[float, int, str]]) -> list[int]:
     """Set hot cues 0, 1, ... on a track that has none: (position, color, label) each, positions
-    in samples across all channels. Type 1 and length 0, like every hot cue Mixxx wrote in the
+    2 samples per frame. Type 1 and length 0, like every hot cue Mixxx wrote in the
     library. Returns the new cue ids."""
     if con.execute("SELECT count(*) FROM cues WHERE track_id = ? AND hotcue >= 0", (tid,)).fetchone()[0]:
         raise ValueError(f"track {tid} already has hot cues")
@@ -446,7 +447,7 @@ def swap_locations(con, a: int, b: int) -> None:
     con.execute("UPDATE library SET location = ? WHERE id = ?", (la, b))
 
 
-# --- tracks from another Mixxx 2.5.6 library (Owns.guest_tracks) ------------------------------
+# --- tracks from another Mixxx library, 2.5.6 or 2.6.1 (Owns.guest_tracks) --------------------
 # A row is copied as Mixxx wrote it there, minus what belongs to this library: its id and file,
 # whether it's hidden, when it was added, and this library's play history.
 _NOT_COPIED = {"id", "location", "mixxx_deleted", "datetime_added", "played", "timesplayed", "last_played_at"}

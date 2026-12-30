@@ -13,8 +13,9 @@ anything outside that. Modules: `cratekeeper.db` (the only way into the database
 way of the mod you're writing, open an issue; changes that would help other mods too get
 made before 1.0.
 
-**Mixxx 2.5.6 only.** Writes are allowed only on database schema 39, the one Mixxx 2.5.6
-uses. Any other version can be read but never written (see "What the core promises", 3).
+**Mixxx 2.5.6 and 2.6.1.** Writes are allowed only on database schema 39, the one both
+use (see Verified facts). Any other schema can be read but
+never written (see "What the core promises", 3).
 
 **Platforms:** Linux is tested and in daily use. macOS and Windows testing is still in progress:
 
@@ -106,7 +107,7 @@ Nothing goes in the core that isn't one of these.
    WAL). `db.backup()`; `db.backup_kept()` keeps the newest 20, and the host backs up before every launch.
 3. **The schema version is checked; an unverified one means no writes.** Mixxx stores it in
    its own `settings` table: `SELECT value FROM settings WHERE name = 'mixxx.schema.version'`.
-   Only 39 (Mixxx 2.5.6) is verified. Done: `db.connect(write=True)` refuses any other
+   Only 39 (Mixxx 2.5.6 and 2.6.1) is verified. Done: `db.connect(write=True)` refuses any other
    version, or none.
 4. **Every change has a dry-run** that shows what would change and writes nothing.
    Done for mods: `mods.run(..., dry_run=True)` and `mods.describe()`.
@@ -138,7 +139,7 @@ Nothing goes in the core that isn't one of these.
    It also names any `other_crates` mod that can edit your crates.
 
    **Hide** (crates): hides a crate from Mixxx until you show it again, and keeps its tracks
-   out of every mod's crates. Mixxx 2.5.6 ignores `crates.show` (see Verified facts), so the
+   out of every mod's crates. Mixxx ignores `crates.show` (see Verified facts), so
    Cratekeeper parks the crate: out of the library, with its tracks, into
    `<state_dir>/hidden.json`, whenever Mixxx could see it. During each pass (Mixxx closed) it
    puts hidden crates back with the same id, so mods see and edit them as usual (cratesync keeps
@@ -265,7 +266,7 @@ refused. Intro and outro rows, worked out from the library (2026-11-14): intro t
 `position`, end `position + length` (length 0 = no end); outro type 7, `position` -1 with the end
 in `length` when no start is set, else start `position`, end `position + length`. Positions, moving and
 copying cues stay with `tracks=True`. Hot cues it writes are type 1 and length 0, like every
-hot cue Mixxx 2.5.6 writes.
+hot cue Mixxx writes.
 
 `Owns(crate_tracks=True)` (any number of mods, 2026-12-14: cratekeeper-cue-guess) lets a session mod
 work on the tracks in a crate it owns, while they're in it: move and resize their cues and
@@ -275,7 +276,7 @@ unlocking one: a grid you locked stays yours. It isn't exclusive, so it runs bes
 with `tracks=True` (which may do all of this on any track, and hide or move tracks).
 
 `Owns(guest_tracks=True)` (one mod at most, 2026-12-12: cratekeeper-b2b) lets a session mod add
-tracks copied from another Mixxx 2.5.6 library: `ctx.add_track(path, row, cues)`, with `row` the
+tracks copied from another Mixxx 2.5.6 or 2.6.1 library: `ctx.add_track(path, row, cues)`, with `row` the
 library columns `db.track_columns(con)` names (every column but the id, file, hidden flag, date added
 and play history) and `cues` dicts of `db.CUE_COLUMNS`. A file another track holds is refused. Each
 addition is logged as `add track '<path>' (id N)`; that record is what lets the mod hide the track
@@ -306,6 +307,21 @@ the mod's to change (for showing what it may rename or edit).
 
 ## Verified facts
 
+- **Mixxx 2.6.1** (2026-12-29, source compared with 2.5.6, and a 2.6.1 build run on a small test library):
+  `res/schema.xml` is identical and `MixxxDb::kRequiredSchemaVersion` is still 39, so a library moves
+  between the two versions unchanged. Every fact below was compared with 2.6.1's code; nothing
+  Cratekeeper reads or writes changed meaning. What did change:
+  - The first start after upgrading repairs `track_locations.directory` (`DirectoryDAO::repairDatabase`)
+    to the folder part of `location`. Cratekeeper already writes that, and the statement, run on rows
+    from `add_track`, `add_hidden` and `move_track`, changed none.
+  - Stem files (`.stem.mp4`) have 4 stereo stems, which Mixxx can count as 8 channels. Their cue
+    positions are still 2 samples per frame.
+  - With stem support built in, waveforms are stored as `Waveform-6.1`. The old ones are kept but not
+    used, so Mixxx draws a track's waveform again when it next analyses or loads it.
+  - The temporary `serato_library` and `rekordbox_library` tables, there only while Mixxx runs, gained `key_id`.
+  - The same launches through Cratekeeper (hot cues, intro and outro, crates, a hidden crate, a
+    guest's tracks and playlist, live crates) left identical tracks, cues, crates and playlists on 2.5.6
+    and 2.6.1, from one 2.5.6 library. They also worked on a library 2.6.1 made.
 - **Schema version location** (2026-11-13, Mixxx 2.5.6, copied profile `~/mixxx-spike11`):
   table `settings`, rows `mixxx.schema.version = 39`,
   `mixxx.schema.min_compatible_version = 3`, `mixxx.schema.last_used_version = 39`.
@@ -333,8 +349,10 @@ the mod's to change (for showing what it may rename or edit).
   while it runs; it was gone after close, and its id was free to reuse.
 - **`crates.show` does nothing** (2026-11-29, dev launch of Mixxx 2.5.6): a crate with
   `show = 0` still appears in the sidebar, and Mixxx leaves the value as it is on close.
-- **Cue positions** are samples across all channels (a stereo frame is 2), and can be
-  fractional. Hot cues Mixxx writes are type 1 with length 0.
+- **Cue positions** are 2 samples per frame whatever the file's channels (mono too), and can be
+  fractional (2026-12-29, 2.5.6 and 2.6.1 source: `FramePos::toEngineSamplePos`, `CueDAO::saveCue`;
+  a hot cue written at 10 s in a mono file opened at 0:10.00 in 2.6.1).
+  Don't multiply by `library.channels`: it is the file's own count, 1 for mono. Hot cues Mixxx writes are type 1 with length 0.
 - **BPM lock**: `library.bpm_lock = 1` is what Mixxx's lock button writes (2026-11-14). Beat
   analysis skips a locked track.
 - **Beatgrid** (2026-11-19): `library.beats` is a protobuf (Mixxx's `beats.proto`).
